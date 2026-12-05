@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YieldForge — Bond Pricing &amp; Elasticity Engine</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">YieldForge</span>
+      <span class="subtitle">Deterministic Decimal &amp; Vectorized NumPy Bond Engine</span>
+    </div>
+    <div class="status-pill" id="health-pill">Checking API...</div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="price">Price &amp; Yield</button>
+    <button class="tab" data-tab="schedule">Schedule</button>
+    <button class="tab" data-tab="batch">Batch &amp; Parity</button>
+    <button class="tab" data-tab="demand">Demand Elasticity</button>
+    <a class="tab-link" href="/docs" target="_blank" rel="noopener">OpenAPI /docs</a>
+  </nav>
+
+  <main class="container">
+    <!-- Shared TermSheet Panel for Price/Schedule/Demand -->
+    <section class="card" id="termsheet-card">
+      <div class="card-header">
+        <h2>Bond Term Sheet</h2>
+        <button type="button" class="btn-secondary" id="load-ust-btn">Load UST 91282CPH8</button>
+      </div>
+      <div class="grid-4">
+        <label>Face Value <input id="ts-face" type="text" value="100.00"></label>
+        <label>Coupon Rate (dec) <input id="ts-coupon" type="text" value="0.01125"></label>
+        <label>Structure
+          <select id="ts-structure">
+            <option value="FIXED" selected>FIXED</option>
+            <option value="ZERO">ZERO</option>
+          </select>
+        </label>
+        <label>Frequency
+          <select id="ts-freq">
+            <option value="1">1 (Annual)</option>
+            <option value="2" selected>2 (Semi-Annual)</option>
+            <option value="4">4 (Quarterly)</option>
+            <option value="12">12 (Monthly)</option>
+          </select>
+        </label>
+        <label>Day Count
+          <select id="ts-dc">
+            <option value="ACT_ACT_ICMA" selected>ACT_ACT_ICMA</option>
+            <option value="ACT_ACT_ISDA">ACT_ACT_ISDA</option>
+            <option value="ACT_365F">ACT_365F</option>
+            <option value="ACT_360">ACT_360</option>
+            <option value="THIRTY_360_BOND">THIRTY_360_BOND</option>
+            <option value="THIRTY_E_30">THIRTY_E_30</option>
+          </select>
+        </label>
+        <label>Business Day
+          <select id="ts-bdc">
+            <option value="FOLLOWING" selected>FOLLOWING</option>
+            <option value="MODIFIED_FOLLOWING">MODIFIED_FOLLOWING</option>
+            <option value="PRECEDING">PRECEDING</option>
+            <option value="UNADJUSTED">UNADJUSTED</option>
+          </select>
+        </label>
+        <label>Issue Date <input id="ts-issue" type="date" value="2025-12-31"></label>
+        <label>Maturity Date <input id="ts-maturity" type="date" value="2030-10-15"></label>
+        <label>Settlement Date <input id="ts-settle" type="date" value="2026-02-02"></label>
+        <label>Stub Rule
+          <select id="ts-stub">
+            <option value="SHORT_FIRST" selected>SHORT_FIRST</option>
+            <option value="LONG_FIRST">LONG_FIRST</option>
+            <option value="SHORT_LAST">SHORT_LAST</option>
+            <option value="LONG_LAST">LONG_LAST</option>
+          </select>
+        </label>
+        <label>Redemption % <input id="ts-redemption" type="text" value="100"></label>
+        <label>EOM Rule
+          <select id="ts-eom">
+            <option value="false" selected>false</option>
+            <option value="true">true</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <div class="error-banner hidden" id="error-banner"></div>
+
+    <!-- Tab 1: Price & Yield -->
+    <section class="tab-panel active" id="panel-price">
+      <div class="card">
+        <div class="row-actions">
+          <label class="inline-field">Yield (dec) <input id="inp-yield" type="text" value="0.01433"></label>
+          <button type="button" class="btn-primary" id="btn-price">Price from Yield</button>
+          <label class="inline-field">Clean Price <input id="inp-clean" type="text" value="98.60"></label>
+          <button type="button" class="btn-secondary" id="btn-yield">Solve Yield</button>
+        </div>
+        <div class="metrics-grid" id="price-metrics"></div>
+        <h3>Present Value Table</h3>
+        <div class="table-wrap">
+          <table id="pv-table">
+            <thead><tr><th>Payment Date</th><th>Amount</th><th>t (yrs)</th><th>DF</th><th>PV</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Schedule -->
+    <section class="tab-panel" id="panel-schedule">
+      <div class="card">
+        <div class="card-header">
+          <h2>Cash-Flow Schedule</h2>
+          <button type="button" class="btn-primary" id="btn-schedule">Generate Schedule</button>
+        </div>
+        <div class="meta-line" id="schedule-hash"></div>
+        <div class="table-wrap">
+          <table id="schedule-table">
+            <thead>
+              <tr><th>#</th><th>Accrual Start</th><th>Accrual End</th><th>Pay Date</th><th>DCF</th><th>Coupon</th><th>Principal</th><th>Outstanding</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Batch & Parity -->
+    <section class="tab-panel" id="panel-batch">
+      <div class="card">
+        <div class="card-header">
+          <h2>Batch Pricing &amp; Reference-vs-Fast Parity</h2>
+          <div class="row-actions">
+            <button type="button" class="btn-primary" id="btn-batch">Run Fast Batch (5x)</button>
+            <button type="button" class="btn-secondary" id="btn-verify">Verify Parity</button>
+          </div>
+        </div>
+        <p class="hint">Prices a multi-convention batch using the vectorized NumPy fast engine and compares against the Decimal reference engine.</p>
+        <div class="metrics-grid" id="batch-metrics"></div>
+        <div class="table-wrap">
+          <table id="batch-table">
+            <thead><tr><th>Index</th><th>Clean</th><th>Dirty</th><th>Accrued</th><th>Yield</th><th>Mod Dur</th><th>DV01</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Demand Elasticity -->
+    <section class="tab-panel" id="panel-demand">
+      <div class="card">
+        <div class="card-header">
+          <h2>Primary Issuance Demand Curve &amp; Elasticity</h2>
+          <button type="button" class="btn-primary" id="btn-demand">Run Elasticity &amp; Cut-Off</button>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label>Bid Book (<code>bid_yield,quantity</code> per line)
+              <textarea id="inp-bids" rows="7">0.01325,8314000000
+0.01350,12000000000
+0.01379,25608200000
+0.01410,15000000000
+0.01433,28899000000</textarea>
+            </label>
+            <div class="row-actions">
+              <label class="inline-field">Target Size <input id="inp-target" type="text" value="26557802400"></label>
+              <label class="inline-field">Bootstrap <input id="inp-boot" type="number" value="200" min="10" max="2000"></label>
+            </div>
+          </div>
+          <div>
+            <div class="svg-box" id="demand-chart"></div>
+          </div>
+        </div>
+        <div class="metrics-grid" id="demand-metrics"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

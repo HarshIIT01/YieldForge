@@ -33,6 +33,9 @@ yieldforge = "yieldforge.cli.main:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+yieldforge = ["ui/static/*"]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100

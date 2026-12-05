@@ -3,7 +3,7 @@
 Candidate Name: Harshit Goswami
 Institution & Roll Identifier: VIT Chennai | 23BAI1300
 GitHub Repository Link: https://github.com/HarshIIT01/YieldForge.git
-Target Commit Hash: c3ec31eed12e09048a148f7fa3a1f572ac13f3d1
+Target Commit Hash: 87a8244b15fd6597aa1e117c4e33f2572c32c9c4
 
 ## 1. Problem Definition
 
@@ -24,7 +24,7 @@ YieldForge solves Problem 1: constructing a deterministic, high-throughput bond 
 
 ## 3. User Interface Design (wherever applicable)
 
-YieldForge exposes a one-command CLI demo (`python -m yieldforge.cli.main`) outputting a `PASS`/`FAIL` verification summary and `./out/` artifacts (`demo_summary.json`, `batch_results.csv`), plus a typed FastAPI REST API (`/health`, `/v1/conventions`, `/v1/schedule`, `/v1/price`, `/v1/yield`, `/v1/price/curve`, `/v1/spread`, `/v1/batch`, `/v1/batch/verify`, `/v1/demand/elasticity`) with OpenAPI docs at `/docs`. Static HTML UI was deferred per priority tiers.
+YieldForge provides: (1) a one-command CLI demo (`python -m yieldforge.cli.main`) printing a `PASS`/`FAIL` verification summary and writing `./out/`; (2) a typed FastAPI REST API (`/v1/*`) with OpenAPI docs at `/docs`; and (3) an offline vanilla HTML/CSS/JS Web UI at `/` (`Content-Security-Policy: default-src 'self'`, no CDN) with tabs for Price/Yield, Schedule, Fast Batch & Parity, and Demand Elasticity (inline SVG chart).
 
 ## 4. System Architecture & Technical Approach
 

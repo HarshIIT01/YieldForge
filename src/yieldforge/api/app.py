@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hmac
 import os
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from yieldforge.api.schemas import (
     BatchRequest,
@@ -50,7 +52,25 @@ from yieldforge.services.manifest import RunManifest
 from yieldforge.version import get_version
 
 _CFG = load_config()
+_STATIC_DIR = Path(__file__).resolve().parents[1] / "ui" / "static"
 app = FastAPI(title="YieldForge API", version=get_version()["version"])
+if _STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def _csp_header_middleware(request: Request, call_next: Any) -> Any:
+    """Attach Content-Security-Policy on UI routes (SECURITY.md §6)."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Content-Security-Policy"] = "default-src 'self'"
+    return response
+
+
+@app.get("/", include_in_schema=False)
+def ui_index() -> FileResponse:
+    """Serve the offline vanilla HTML/CSS/JS Web UI."""
+    return FileResponse(str(_STATIC_DIR / "index.html"))
 
 
 def _verify_api_key(x_api_key: str | None = Header(default=None)) -> None:

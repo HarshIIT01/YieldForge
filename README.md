@@ -42,7 +42,7 @@ Deploy the FastAPI service (`--workers 1`) on port `8000`:
 docker compose up -d --build
 ```
 
-Then open **`http://127.0.0.1:8000/docs`** (Swagger UI) or **`http://127.0.0.1:8000/health`**. Stop with `docker compose down`.
+Then open **`http://127.0.0.1:8000/`** (Web UI), **`http://127.0.0.1:8000/docs`** (Swagger UI), or **`http://127.0.0.1:8000/health`**. Stop with `docker compose down`.
 
 ## Data Sources
 
@@ -50,7 +50,7 @@ Then open **`http://127.0.0.1:8000/docs`** (Swagger UI) or **`http://127.0.0.1:8
 
 ## Limitations
 
-- **Interfaces:** Interface is **CLI + FastAPI REST/OpenAPI only** (static HTML UI, multipart CSV upload route, and SQLite persistence are not implemented).
+- **Interfaces:** CLI demo, FastAPI REST/OpenAPI, and offline vanilla HTML/CSS/JS Web UI (`/`); multipart CSV upload route and SQLite persistence are not implemented.
 - **Elasticity model:** Constant-elasticity $\ln D(P) = a - \varepsilon \ln P$ is an approximation; finite bid-book staircases violate OLS independence, so bootstrap CIs are approximate. Note that `bidbook.csv` has 3 published auction summary tranches (`low_yield`, `avg_med_yield`, `high_yield`), as individual investor tickets are not publicly disclosed.
 - **Calendars & conventions:** US-NASD 30/360 Feb EOM and ex-coupon periods are not implemented.
 - **API auth:** Single-tenant demo (`YF_API_KEY` optional, Uvicorn `--workers 1`).

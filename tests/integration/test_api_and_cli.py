@@ -27,7 +27,12 @@ def _sample_ts_json() -> dict[str, object]:
 
 
 def test_health_conventions_and_openapi_contract() -> None:
-    """Health, conventions, and OpenAPI schema expose required paths."""
+    """Health, UI index, conventions, and OpenAPI schema expose required paths."""
+    r_ui = client.get("/")
+    assert r_ui.status_code == 200
+    assert "YieldForge" in r_ui.text
+    assert r_ui.headers.get("content-security-policy") == "default-src 'self'"
+
     r_health = client.get("/health")
     assert r_health.status_code == 200
     assert r_health.json()["status"] == "ok"
