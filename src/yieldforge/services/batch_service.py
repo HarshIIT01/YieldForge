@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 
 from yieldforge.config import EngineConfig
+from yieldforge.curves.spread import price_from_curve, z_spread_from_price
+from yieldforge.curves.zero_curve import ZeroCurve
 from yieldforge.dates.calendar import WEEKENDS_ONLY, Calendar
 from yieldforge.domain.enums import EngineType
 from yieldforge.domain.models import TermSheet
@@ -44,7 +46,7 @@ class BatchRowResult:
     clean_price: Decimal
     dirty_price: Decimal
     accrued_interest: Decimal
-    yield_decimal: Decimal
+    yield_decimal: Decimal | None
     z_spread: Decimal | None
     macaulay_duration: Decimal
     modified_duration: Decimal
@@ -109,6 +111,7 @@ def _quantize_float_rate(val: float, dp: int) -> Decimal:
 def _validate_row_item(
     idx: int,
     item: BatchItem | Exception,
+    has_curve: bool = False,
 ) -> tuple[BatchItem | None, BatchRowError | None]:
     """Validate a single batch item and isolate errors."""
     if isinstance(item, Exception):
@@ -120,7 +123,13 @@ def _validate_row_item(
         validate_settlement_date(item.term_sheet, item.settlement_date)
         has_y = item.yield_decimal is not None
         has_p = item.clean_price is not None
-        if has_y == has_p:
+        if has_curve:
+            if has_y:
+                raise ValidationError(
+                    code="INVALID_TERM_SHEET",
+                    message="yield_decimal cannot be set in curve batch mode.",
+                )
+        elif has_y == has_p:
             raise ValidationError(
                 code="INVALID_TERM_SHEET",
                 message="Exactly one of yield_decimal or clean_price must be provided.",
@@ -142,6 +151,77 @@ def _validate_row_item(
         return None, BatchRowError(idx, exc.code, exc.message)
 
 
+def _price_single_curve(
+    row_idx: int,
+    item: BatchItem,
+    curve: ZeroCurve,
+    z_spread: Decimal,
+    calendar: Calendar,
+    cfg: EngineConfig,
+) -> BatchRowResult:
+    """Price one row against a ZeroCurve (solving z_spread if clean_price given)."""
+    with decimal_context(cfg.decimal_precision):
+        z = (
+            z_spread_from_price(
+                item.term_sheet,
+                item.settlement_date,
+                curve,
+                item.clean_price,
+                calendar=calendar,
+                config=cfg,
+            ).z_spread
+            if item.clean_price is not None
+            else z_spread
+        )
+        priced = price_from_curve(
+            item.term_sheet,
+            item.settlement_date,
+            curve,
+            z_spread=z,
+            calendar=calendar,
+        )
+        dirty = priced.dirty_price
+        if dirty != Decimal("0") and priced.pv_table:
+            w_t = sum((r.t_years * r.pv for r in priced.pv_table), Decimal("0"))
+            w_t2 = sum((r.t_years * r.t_years * r.pv for r in priced.pv_table), Decimal("0"))
+            mac_dur = w_t / dirty
+            mod_dur = mac_dur
+            conv = w_t2 / dirty
+            dv01 = dirty * mod_dur * Decimal("0.0001")
+        else:
+            mac_dur = mod_dur = conv = dv01 = Decimal("0")
+
+        return BatchRowResult(
+            index=row_idx,
+            clean_price=quantize_price(priced.clean_price, cfg.price_dp),
+            dirty_price=quantize_price(priced.dirty_price, cfg.price_dp),
+            accrued_interest=quantize_price(priced.accrued_interest, cfg.price_dp),
+            yield_decimal=None,
+            z_spread=quantize_rate(z, cfg.rate_dp),
+            macaulay_duration=quantize_rate(mac_dur, cfg.price_dp),
+            modified_duration=quantize_rate(mod_dur, cfg.price_dp),
+            convexity=quantize_rate(conv, cfg.price_dp),
+            dv01=quantize_price(dv01, cfg.price_dp),
+        )
+
+
+def _run_scalar_row(
+    row_idx: int,
+    valid: BatchItem,
+    curve: ZeroCurve | None,
+    z_spread: Decimal,
+    calendar: Calendar,
+    cfg: EngineConfig,
+) -> tuple[BatchRowResult | None, BatchRowError | None]:
+    """Run a single row in curve or reference mode with error isolation."""
+    try:
+        if curve is not None:
+            return _price_single_curve(row_idx, valid, curve, z_spread, calendar, cfg), None
+        return _price_single_reference(row_idx, valid, calendar, cfg), None
+    except YieldForgeError as exc:
+        return None, BatchRowError(row_idx, exc.code, exc.message)
+
+
 def _process_chunk(
     args: tuple[
         int,
@@ -149,10 +229,12 @@ def _process_chunk(
         EngineType,
         Calendar,
         EngineConfig,
+        ZeroCurve | None,
+        Decimal,
     ],
 ) -> tuple[list[BatchRowResult], list[BatchRowError], int]:
     """Process one index-ordered chunk of batch items."""
-    start_idx, chunk_items, engine, calendar, cfg = args
+    start_idx, chunk_items, engine, calendar, cfg, curve, z_spread = args
     results: list[BatchRowResult] = []
     errors: list[BatchRowError] = []
     fallback_count = 0
@@ -162,17 +244,17 @@ def _process_chunk(
 
     for offset, raw_item in enumerate(chunk_items):
         row_idx = start_idx + offset
-        valid, err = _validate_row_item(row_idx, raw_item)
+        valid, err = _validate_row_item(row_idx, raw_item, has_curve=(curve is not None))
         if err is not None or valid is None:
             if err is not None:
                 errors.append(err)
             continue
-        if engine == EngineType.REFERENCE:
-            try:
-                res_row = _price_single_reference(row_idx, valid, calendar, cfg)
+        if curve is not None or engine == EngineType.REFERENCE:
+            res_row, err_row = _run_scalar_row(row_idx, valid, curve, z_spread, calendar, cfg)
+            if res_row is not None:
                 results.append(res_row)
-            except YieldForgeError as exc:
-                errors.append(BatchRowError(row_idx, exc.code, exc.message))
+            if err_row is not None:
+                errors.append(err_row)
         elif valid.yield_decimal is not None:
             valid_yield_rows.append((row_idx, valid))
         else:
@@ -317,6 +399,8 @@ def run_batch(
     workers: int = 1,
     calendar: Calendar = WEEKENDS_ONLY,
     config: EngineConfig | None = None,
+    curve: ZeroCurve | None = None,
+    z_spread: Decimal = Decimal("0"),
 ) -> BatchResult:
     """Execute deterministic batch pricing with per-row error isolation.
 
@@ -326,6 +410,8 @@ def run_batch(
         workers: Number of worker processes (1 = in-process, >1 = spawn ProcessPoolExecutor).
         calendar: Holiday calendar.
         config: Optional EngineConfig.
+        curve: Optional ZeroCurve for curve-based batch pricing (ADR-020).
+        z_spread: Optional continuous z-spread when pricing on a curve.
 
     Returns:
         BatchResult with index-ordered results, errors, and incremental output_hash manifest.
@@ -334,9 +420,21 @@ def run_batch(
     n_items = len(items)
     chunk_size = max(1, min(cfg.batch_chunk_size, max(1, n_items // max(1, workers))))
 
-    chunks: list[tuple[int, list[BatchItem | Exception], EngineType, Calendar, EngineConfig]] = []
+    chunks: list[
+        tuple[
+            int,
+            list[BatchItem | Exception],
+            EngineType,
+            Calendar,
+            EngineConfig,
+            ZeroCurve | None,
+            Decimal,
+        ]
+    ] = []
     for start in range(0, n_items, chunk_size):
-        chunks.append((start, list(items[start : start + chunk_size]), engine, calendar, cfg))
+        chunks.append(
+            (start, list(items[start : start + chunk_size]), engine, calendar, cfg, curve, z_spread)
+        )
 
     all_results: list[BatchRowResult] = []
     all_errors: list[BatchRowError] = []
