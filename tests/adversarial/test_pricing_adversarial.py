@@ -79,5 +79,16 @@ def test_solver_errors_on_impossible_prices() -> None:
         yield_from_price(ts, date(2025, 1, 15), Decimal("0"))
 
     with pytest.raises(SolverError) as e_nb:
-        yield_from_price(ts, date(2025, 1, 15), Decimal("1e18"))
+        yield_from_price(ts, date(2025, 1, 15), Decimal("1e60"))
     assert e_nb.value.code == "SOLVER_NO_BRACKET"
+
+    from yieldforge.config import EngineConfig
+
+    with pytest.raises(SolverError) as e_nc:
+        yield_from_price(
+            ts,
+            date(2025, 1, 15),
+            Decimal("95"),
+            config=EngineConfig(solver_max_iter=1),
+        )
+    assert e_nc.value.code == "SOLVER_NO_CONVERGENCE"
