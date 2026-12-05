@@ -3,7 +3,7 @@
 Candidate Name: Harshit Goswami
 Institution & Roll Identifier: VIT Chennai | 23BAI1300
 GitHub Repository Link: https://github.com/HarshIIT01/YieldForge.git
-Target Commit Hash: 23549a9d79542a9041d8a18f766717d670e7de02
+Target Commit Hash: 90612c2c23fa9fdb29a36352d6be997f10c1d2b2
 
 ## 1. Problem Definition
 
