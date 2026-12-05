@@ -58,3 +58,11 @@ Every real AI-generated error encountered during development (wrong formula, bad
 - **How it was detected:** `test_elasticity_parameter_recovery_and_ci_coverage` failed with `mean_est=2.2805` and `coverage=0.785`.
 - **The fix:** Used untruncated `u = 1.0 - rng.random(size=n_bids)` so the DGP obeys `D(P) ∝ P^(−ε)` across the support.
 - **Regression test:** `tests/statistical/test_elasticity_recovery.py` re-run to verify unbiased recovery and CI coverage.
+
+### Incident 7 — Synthetic bid-book generator clamped 121/200 bids at `0.010000`
+- **Date / Phase:** 2026-12-05 / Hardening
+- **What was generated:** `_write_bidbook_sample` in `scripts/generate_sample_data.py` converted Pareto prices via a linear proxy clamped to `max(0.01, ...)`.
+- **Why it was wrong:** 121 of 200 bids (`6,629,000` of `11,041,000` quantity) piled up at `0.010000`, causing `cutoff_yield` to hit the artificial `0.010000` clamp.
+- **How it was detected:** Post-Phase 6 audit of `cutoff_yield=0.010000` in demo output.
+- **The fix:** Inverted exact prices via `yield_from_price` with `p_min=92.0`, `true_epsilon=4.0`, and no artificial `0.01` clamp.
+- **Regression test:** `tests/unit/test_phase0_smoke.py::test_cli_demo_phase0` asserts `cutoff_yield=0.010000` does not occur.

@@ -1,5 +1,5 @@
 {
   "synthetic": true,
-  "true_epsilon": 2.5,
+  "true_epsilon": 4.0,
   "seed": 42
 }

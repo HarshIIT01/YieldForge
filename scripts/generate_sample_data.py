@@ -18,6 +18,7 @@ from yieldforge.domain.enums import (
     Frequency,
     StubRule,
 )
+from yieldforge.domain.models import TermSheet
 
 
 def generate_all_samples(out_dir: Path, seed: int = 42) -> None:
@@ -124,18 +125,31 @@ def _write_bonds_sample(path: Path, n_rows: int, seed: int) -> None:
 
 
 def _write_bidbook_sample(path: Path, truth_path: Path, seed: int) -> None:
-    true_eps = 2.5
+    from yieldforge.pricing.reference import yield_from_price
+
+    true_eps = 4.0
+    sample_ts = TermSheet(
+        face_value=Decimal("100"),
+        coupon_rate=Decimal("0.065"),
+        structure=BondStructure.FIXED,
+        frequency=Frequency.SEMI_ANNUAL,
+        day_count=DayCount.ACT_ACT_ICMA,
+        business_day=BusinessDayConvention.UNADJUSTED,
+        issue_date=date(2025, 1, 15),
+        maturity_date=date(2029, 1, 15),
+    )
+    settle = date(2025, 6, 1)
     rng = np.random.Generator(np.random.PCG64(seed))
     u = 1.0 - rng.random(size=200)
-    prices = 94.0 * np.power(u, -1.0 / true_eps)
+    prices = 92.0 * np.power(u, -1.0 / true_eps)
     with path.open("w", encoding="utf-8", newline="\n") as fh:
         fh.write("# SYNTHETIC BID BOOK\n")
         writer = csv.writer(fh, lineterminator="\n")
         writer.writerow(["bid_yield", "quantity"])
         for p in prices:
-            y = max(0.01, min(0.15, 0.06 - (float(p) - 100.0) / 300.0))
+            y = yield_from_price(sample_ts, settle, Decimal(f"{float(p):.6f}")).yield_decimal
             qty = Decimal(str(int(rng.integers(10, 100)) * 1000))
-            writer.writerow([f"{y:.6f}", str(qty)])
+            writer.writerow([f"{y:.8f}", str(qty)])
 
     truth_path.write_text(
         json.dumps({"synthetic": True, "true_epsilon": true_eps, "seed": seed}, indent=2) + "\n",
