@@ -1,9 +1,9 @@
 # Submission Header: Problem 1 – High-Precision Bond Pricing Engine
 
-Candidate Name: <<FILL BY CANDIDATE>>
-Institution & Roll Identifier: <<FILL BY CANDIDATE: College Name | Roll Number>>
-GitHub Repository Link: <<FILL BY CANDIDATE>>
-Target Commit Hash: <<FILL BY CANDIDATE: 7–40 char SHA>>
+Candidate Name: Harshit Goswami
+Institution & Roll Identifier: VIT Chennai | 23BAI1300
+GitHub Repository Link: https://github.com/HarshIIT01/YieldForge.git
+Target Commit Hash: 23549a9d79542a9041d8a18f766717d670e7de02
 
 ## 1. Problem Definition
 
