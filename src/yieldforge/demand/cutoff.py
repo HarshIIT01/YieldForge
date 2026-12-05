@@ -104,7 +104,7 @@ def compute_cutoff(
 
         remaining = target_size - below_qty
         at_cutoff_total = sum((b.quantity for b in at_cutoff_bids), Decimal("0"))
-        pro_rata = Decimal("1")  # MUTATION 5: wrong cutoff pro-rata
+        pro_rata = remaining / at_cutoff_total if at_cutoff_total > Decimal("0") else Decimal("0")
         allotted_at_cutoff = sum((b.quantity * pro_rata for b in at_cutoff_bids), Decimal("0"))
         total_allotted = below_qty + allotted_at_cutoff
         yield_qty_sum += allotted_at_cutoff * cutoff_yield

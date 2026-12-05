@@ -66,3 +66,11 @@ Every real AI-generated error encountered during development (wrong formula, bad
 - **How it was detected:** Post-Phase 6 audit of `cutoff_yield=0.010000` in demo output.
 - **The fix:** Inverted exact prices via `yield_from_price` with `p_min=92.0`, `true_epsilon=4.0`, and no artificial `0.01` clamp.
 - **Regression test:** `tests/unit/test_phase0_smoke.py::test_cli_demo_phase0` asserts `cutoff_yield=0.010000` does not occur.
+
+### Incident 8 — Mutation-sanity edits left un-reverted in `8dc0112`
+- **Date / Phase:** 2026-12-05 / Post-Hardening Verification
+- **What was generated:** Deliberate mutation-test edits in `daycount.py`, `schedule.py`, `accrued.py`, `risk.py`, and `cutoff.py` were not reverted before committing `8dc0112`.
+- **Why it was wrong:** Left broken financial math in `src/yieldforge/` (`periods[:-1]`, `accrued=0`, `-mac_dur`, `pro_rata=1`, `d1=start.day`).
+- **How it was detected:** Running `docker build -t yieldforge:local . && docker run --rm yieldforge:local` failed with `ValidationError: settlement_date outside schedule.`, and `ruff` + `git grep MUTATION` flagged all 5 edits.
+- **The fix:** Reverted all 5 mutations and re-verified with `docker build`, `ruff`, `mypy --strict`, and `pytest`.
+- **Regression test:** Full `ruff`, `mypy --strict`, `pytest`, and `docker run --rm yieldforge:local` pass cleanly.

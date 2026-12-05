@@ -66,7 +66,7 @@ def compute_risk_metrics(
             conv_sum += row.t_years * (row.t_years + inv_freq) * row.pv
 
         mac_dur = weighted_t / dirty_price
-        mod_dur = -mac_dur / comp_factor  # MUTATION 4: swapped sign in duration
+        mod_dur = mac_dur / comp_factor
         convexity = conv_sum / (dirty_price * comp_factor * comp_factor)
         dv01 = dirty_price * mod_dur * Decimal("0.0001")
 

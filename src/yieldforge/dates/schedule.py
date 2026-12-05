@@ -282,4 +282,4 @@ def build_schedule(
             )
             outstanding -= principal_amt
 
-    return tuple(periods[:-1])  # MUTATION 2: off-by-one period count
+    return tuple(periods)
