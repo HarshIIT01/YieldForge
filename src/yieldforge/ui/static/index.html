@@ -3,129 +3,215 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>YieldForge — Bond Pricing &amp; Elasticity Engine</title>
+  <title>YieldForge Terminal — Institutional Fixed-Income Workbench</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">YieldForge</span>
-      <span class="subtitle">Deterministic Decimal &amp; Vectorized NumPy Bond Engine</span>
+  <!-- Persistent Top Telemetry & Market Context Header -->
+  <header class="terminal-header">
+    <div class="header-row header-top">
+      <div class="brand-block">
+        <span class="brand-mark">YF</span>
+        <div>
+          <div class="brand-title">YieldForge <span class="brand-tag">FI-TERMINAL</span></div>
+          <div class="brand-sub">Deterministic Decimal &amp; Vectorized Pricing Engine</div>
+        </div>
+      </div>
+
+      <div class="telemetry-strip">
+        <div class="tele-cell">
+          <span class="tele-label">API STATUS</span>
+          <span id="health-pill" class="tele-val badge-warn">CONNECTING</span>
+        </div>
+        <div class="tele-cell">
+          <span class="tele-label">LATENCY</span>
+          <span id="tele-latency" class="tele-val mono">— µs</span>
+        </div>
+        <div class="tele-cell">
+          <span class="tele-label">BATCH OPS/S</span>
+          <span id="tele-throughput" class="tele-val mono">—</span>
+        </div>
+        <div class="tele-cell">
+          <span class="tele-label">DETERMINISM HASH</span>
+          <span id="tele-hash" class="tele-val mono">—</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <input id="api-key-input" class="compact-input mono" type="password" placeholder="X-API-Key" aria-label="Optional X-API-Key">
+        <button id="btn-open-batch" class="btn btn-accent" type="button">Batch Stress (10k)</button>
+        <a class="btn btn-ghost" href="/docs" target="_blank" rel="noopener">OpenAPI</a>
+      </div>
     </div>
-    <div class="row-actions">
-      <input id="api-key-input" type="password" placeholder="X-API-Key (optional)" aria-label="Optional X-API-Key">
-      <div class="status-pill" id="health-pill">Checking API...</div>
+
+    <div class="header-row header-context">
+      <div class="ctx-group">
+        <label class="ctx-field">
+          <span>VALUATION DATE</span>
+          <input id="mkt-val-date" class="mono" type="date" value="2026-01-30">
+        </label>
+        <label class="ctx-field">
+          <span>SETTLEMENT DATE</span>
+          <input id="mkt-settle-date" class="mono" type="date" value="2026-02-02">
+        </label>
+        <div class="btn-seg">
+          <button id="btn-t1" class="seg-btn" type="button">T+1</button>
+          <button id="btn-t2" class="seg-btn active" type="button">T+2</button>
+        </div>
+      </div>
+
+      <div class="ctx-group">
+        <label class="ctx-field">
+          <span>SNAPSHOT ID</span>
+          <input id="mkt-snap-id" class="mono" type="text" value="SNAP-20251231-UST">
+        </label>
+        <label class="ctx-field">
+          <span>DISCOUNT CURVE</span>
+          <select id="mkt-curve-select" class="mono">
+            <option value="UST_PAR_20251231">UST_PAR_20251231</option>
+            <option value="CORP_AA_SPREAD">CORP_AA_SPREAD (+85bp)</option>
+            <option value="FLAT_400BP">FLAT_400BP</option>
+          </select>
+        </label>
+      </div>
     </div>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="price">Price &amp; Yield</button>
-    <button class="tab" data-tab="schedule">Schedule</button>
-    <button class="tab" data-tab="batch">Batch &amp; Parity</button>
-    <button class="tab" data-tab="demand">Demand Elasticity</button>
-    <button class="tab" data-tab="curve">Curve &amp; Z-Spread</button>
-    <a class="tab-link" href="/docs" target="_blank" rel="noopener">OpenAPI /docs</a>
-  </nav>
+  <div id="error-banner" class="error-banner hidden" role="alert"></div>
 
-  <main class="container">
-    <!-- Shared TermSheet Panel for Price/Schedule/Demand -->
-    <section class="card" id="termsheet-card">
-      <div class="card-header">
-        <h2>Bond Term Sheet</h2>
-        <button type="button" class="btn-secondary" id="load-ust-btn">Load UST 91282CPH8</button>
-      </div>
-      <div class="grid-4">
-        <label>Face Value <input id="ts-face" type="text" value="100.00"></label>
-        <label>Coupon Rate (dec) <input id="ts-coupon" type="text" value="0.01125"></label>
-        <label>Structure
-          <select id="ts-structure">
-            <option value="FIXED" selected>FIXED</option>
-            <option value="ZERO">ZERO</option>
-          </select>
-        </label>
-        <label>Frequency
-          <select id="ts-freq">
-            <option value="1">1 (Annual)</option>
-            <option value="2" selected>2 (Semi-Annual)</option>
-            <option value="4">4 (Quarterly)</option>
-            <option value="12">12 (Monthly)</option>
-          </select>
-        </label>
-        <label>Day Count
-          <select id="ts-dc">
-            <option value="ACT_ACT_ICMA" selected>ACT_ACT_ICMA</option>
-            <option value="ACT_ACT_ISDA">ACT_ACT_ISDA</option>
-            <option value="ACT_365F">ACT_365F</option>
-            <option value="ACT_360">ACT_360</option>
-            <option value="THIRTY_360_BOND">THIRTY_360_BOND</option>
-            <option value="THIRTY_360_US">THIRTY_360_US</option>
-            <option value="THIRTY_E_30">THIRTY_E_30</option>
-          </select>
-        </label>
-        <label>Business Day
-          <select id="ts-bdc">
-            <option value="FOLLOWING" selected>FOLLOWING</option>
-            <option value="MODIFIED_FOLLOWING">MODIFIED_FOLLOWING</option>
-            <option value="PRECEDING">PRECEDING</option>
-            <option value="UNADJUSTED">UNADJUSTED</option>
-          </select>
-        </label>
-        <label>Issue Date <input id="ts-issue" type="date" value="2025-12-31"></label>
-        <label>Maturity Date <input id="ts-maturity" type="date" value="2030-10-15"></label>
-        <label>Settlement Date <input id="ts-settle" type="date" value="2026-02-02"></label>
-        <label>Stub Rule
-          <select id="ts-stub">
-            <option value="SHORT_FIRST" selected>SHORT_FIRST</option>
-            <option value="LONG_FIRST">LONG_FIRST</option>
-            <option value="SHORT_LAST">SHORT_LAST</option>
-            <option value="LONG_LAST">LONG_LAST</option>
-          </select>
-        </label>
-        <label>Redemption % <input id="ts-redemption" type="text" value="100"></label>
-        <label>EOM Rule
-          <select id="ts-eom">
-            <option value="false" selected>false</option>
-            <option value="true">true</option>
-          </select>
-        </label>
-        <label>Ex-Coupon Days <input id="ts-ex-coupon" type="number" value="0" min="0"></label>
-      </div>
-    </section>
-
-    <div class="error-banner hidden" id="error-banner"></div>
-
-    <!-- Tab 1: Price & Yield -->
-    <section class="tab-panel active" id="panel-price">
-      <div class="card">
-        <div class="row-actions">
-          <label class="inline-field">Yield (dec) <input id="inp-yield" type="text" value="0.01433"></label>
-          <button type="button" class="btn-primary" id="btn-price">Price from Yield</button>
-          <label class="inline-field">Clean Price <input id="inp-clean" type="text" value="98.60"></label>
-          <button type="button" class="btn-secondary" id="btn-yield">Solve Yield</button>
-        </div>
-        <div class="metrics-grid" id="price-metrics"></div>
-        <h3>Present Value Table</h3>
-        <div class="table-wrap">
-          <table id="pv-table">
-            <thead><tr><th>Payment Date</th><th>Amount</th><th>t (yrs)</th><th>DF</th><th>PV</th></tr></thead>
-            <tbody></tbody>
-          </table>
+  <!-- 4-Quadrant Workstation Grid -->
+  <main class="workbench">
+    <!-- Left Pane: Instrument Term-Sheet & Convention Inspector -->
+    <aside class="pane pane-left">
+      <div class="pane-head">
+        <h2>INSTRUMENT TERM-SHEET</h2>
+        <div class="btn-seg">
+          <button id="mode-form" class="seg-btn active" type="button">Form</button>
+          <button id="mode-json" class="seg-btn" type="button">JSON</button>
         </div>
       </div>
-    </section>
 
-    <!-- Tab 2: Schedule -->
-    <section class="tab-panel" id="panel-schedule">
-      <div class="card">
-        <div class="card-header">
-          <h2>Cash-Flow Schedule</h2>
-          <button type="button" class="btn-primary" id="btn-schedule">Generate Schedule</button>
+      <div class="preset-bar">
+        <label class="field-label" for="preset-select">PRESET INSTRUMENT</label>
+        <select id="preset-select" class="mono">
+          <option value="UST_10Y">US Treasury 1.125% 2030 (91282CPH8)</option>
+          <option value="BUND_10Y">German Bund 2.50% Aug 2035 (DE000BU2Z015)</option>
+          <option value="IN_GSEC_2033">Indian G-Sec 7.18% 2033 (IN0020230085)</option>
+          <option value="CORP_STUB">Corp Note 5.40% Short-First Stub (US037833EP12)</option>
+        </select>
+      </div>
+
+      <div id="ts-form-wrap" class="ts-scroll">
+        <div class="form-grid-2">
+          <label class="field"><span>ISIN / REF</span><input id="ts-isin" class="mono" type="text"></label>
+          <label class="field"><span>FACE VALUE</span><input id="ts-face" class="mono" type="text"></label>
+          <label class="field"><span>COUPON (%)</span><input id="ts-coupon-pct" class="mono" type="text"></label>
+          <label class="field"><span>STRUCTURE</span>
+            <select id="ts-structure" class="mono">
+              <option value="FIXED">FIXED</option>
+              <option value="ZERO">ZERO</option>
+            </select>
+          </label>
+          <label class="field"><span>FREQUENCY</span>
+            <select id="ts-freq" class="mono">
+              <option value="1">Annual (1)</option>
+              <option value="2">Semi-Annual (2)</option>
+              <option value="4">Quarterly (4)</option>
+              <option value="12">Monthly (12)</option>
+            </select>
+          </label>
+          <label class="field"><span>DAY-COUNT</span>
+            <select id="ts-dc" class="mono">
+              <option value="ACT_ACT_ICMA">ACT/ACT ICMA</option>
+              <option value="ACT_ACT_ISDA">ACT/ACT ISDA</option>
+              <option value="ACT_365F">ACT/365F</option>
+              <option value="ACT_360">ACT/360</option>
+              <option value="THIRTY_360_US">30/360 US</option>
+              <option value="THIRTY_360_BOND">30/360 Bond</option>
+              <option value="THIRTY_E_30">30E/360</option>
+            </select>
+          </label>
+          <label class="field"><span>BUSINESS DAY</span>
+            <select id="ts-bdc" class="mono">
+              <option value="FOLLOWING">FOLLOWING</option>
+              <option value="MODIFIED_FOLLOWING">MODIFIED_FOLLOWING</option>
+              <option value="PRECEDING">PRECEDING</option>
+              <option value="UNADJUSTED">UNADJUSTED</option>
+            </select>
+          </label>
+          <label class="field"><span>CALENDAR</span>
+            <select id="ts-cal" class="mono">
+              <option value="WEEKENDS">WEEKENDS</option>
+              <option value="US_FEDERAL">US_FEDERAL</option>
+            </select>
+          </label>
+          <label class="field"><span>ISSUE DATE</span><input id="ts-issue" class="mono" type="date"></label>
+          <label class="field"><span>DATED DATE</span><input id="ts-dated" class="mono" type="date"></label>
+          <label class="field"><span>MATURITY DATE</span><input id="ts-maturity" class="mono" type="date"></label>
+          <label class="field"><span>EX-DIV DAYS</span><input id="ts-ex-div" class="mono" type="number" min="0" value="0"></label>
+          <label class="field"><span>FIRST STUB</span><input id="ts-first-stub" class="mono" type="date"></label>
+          <label class="field"><span>LAST STUB</span><input id="ts-last-stub" class="mono" type="date"></label>
         </div>
-        <div class="meta-line" id="schedule-hash"></div>
-        <div class="table-wrap">
-          <table id="schedule-table">
+
+        <div class="solve-box">
+          <div class="form-grid-2">
+            <label class="field"><span>TARGET YTM (%)</span><input id="inp-ytm-pct" class="mono" type="text" value="4.1800"></label>
+            <label class="field"><span>CLEAN PRICE</span><input id="inp-clean-target" class="mono" type="text" value="87.2500"></label>
+          </div>
+          <div class="btn-row">
+            <button id="btn-price-ytm" class="btn btn-primary" type="button">Price from YTM</button>
+            <button id="btn-solve-ytm" class="btn btn-secondary" type="button">Solve YTM (Brent)</button>
+            <button id="btn-sync-api" class="btn btn-ghost" type="button">Verify Live API</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="ts-json-wrap" class="ts-json-wrap hidden">
+        <textarea id="ts-json-editor" class="mono json-editor" rows="20" spellcheck="false"></textarea>
+        <div class="btn-row">
+          <button id="btn-apply-json" class="btn btn-primary" type="button">Apply Raw JSON</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Column: Valuation KPI Matrix + Cash-Flow Schedule Grid -->
+    <section class="pane-center">
+      <!-- Center Top: Valuation, Risk & Elasticity KPI Matrix -->
+      <div class="pane pane-center-top">
+        <div class="pane-head">
+          <h2>VALUATION, RISK &amp; ELASTICITY MATRIX</h2>
+          <div class="shock-control">
+            <span class="shock-label">CURVE SHOCK</span>
+            <input id="shock-slider" type="range" min="-100" max="100" step="1" value="0">
+            <span id="shock-readout" class="mono shock-val">0 bps</span>
+            <button id="btn-shock-reset" class="seg-btn" type="button">0</button>
+          </div>
+        </div>
+
+        <div id="kpi-matrix" class="kpi-grid"></div>
+      </div>
+
+      <!-- Center Bottom: Interactive Cash-Flow Schedule Grid -->
+      <div class="pane pane-center-bottom">
+        <div class="pane-head">
+          <h2>CASH-FLOW SCHEDULE</h2>
+          <span id="sched-summary" class="mono muted">0 periods</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table mono" id="schedule-table">
             <thead>
-              <tr><th>#</th><th>Accrual Start</th><th>Accrual End</th><th>Pay Date</th><th>DCF</th><th>Coupon</th><th>Principal</th><th>Outstanding</th></tr>
+              <tr>
+                <th>#</th>
+                <th>ACCRUAL START</th>
+                <th>ACCRUAL END</th>
+                <th>PAYMENT DATE</th>
+                <th>YEAR FRAC</th>
+                <th>COUPON</th>
+                <th>PRINCIPAL</th>
+                <th>DF</th>
+                <th>PV</th>
+                <th>STATUS</th>
+              </tr>
             </thead>
             <tbody></tbody>
           </table>
@@ -133,105 +219,83 @@
       </div>
     </section>
 
-    <!-- Tab 3: Batch & Parity -->
-    <section class="tab-panel" id="panel-batch">
-      <div class="card">
-        <div class="card-header">
-          <h2>Batch Pricing &amp; Reference-vs-Fast Parity</h2>
-          <div class="row-actions">
-            <input id="batch-csv-file" type="file" accept=".csv" aria-label="Batch CSV file">
-            <button type="button" class="btn-secondary" id="btn-batch-csv">Upload &amp; Price CSV</button>
-            <button type="button" class="btn-primary" id="btn-batch">Run Fast Batch (5x)</button>
-            <button type="button" class="btn-secondary" id="btn-verify">Verify Parity</button>
-          </div>
+    <!-- Right Pane: Yield Curve & Price Elasticity Visualizer -->
+    <aside class="pane pane-right">
+      <div class="pane-head">
+        <h2>ANALYTICS VISUALIZER</h2>
+        <div class="btn-seg">
+          <button id="viz-tab-curve" class="seg-btn active" type="button">Term Structure</button>
+          <button id="viz-tab-demand" class="seg-btn" type="button">Elasticity &amp; Book</button>
         </div>
-        <p class="hint">Prices a multi-convention batch using the vectorized NumPy fast engine and compares against the Decimal reference engine.</p>
-        <div class="metrics-grid" id="batch-metrics"></div>
-        <div class="table-wrap">
-          <table id="batch-table">
-            <thead><tr><th>Index</th><th>Clean</th><th>Dirty</th><th>Accrued</th><th>Yield</th><th>Mod Dur</th><th>DV01</th></tr></thead>
+      </div>
+
+      <div id="viz-panel-curve" class="viz-panel">
+        <div class="viz-caption">Base vs. Shocked Zero-Coupon Yield Curve (%) &amp; Discount Factors</div>
+        <div id="curve-svg-box" class="svg-stage"></div>
+        <div class="table-scroll mini-table-wrap">
+          <table class="data-table mono" id="curve-nodes-table">
+            <thead><tr><th>TENOR (Y)</th><th>BASE ZERO</th><th>SHOCKED</th><th>DF (SHOCKED)</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
       </div>
-    </section>
 
-    <!-- Tab 4: Demand Elasticity -->
-    <section class="tab-panel" id="panel-demand">
-      <div class="card">
-        <div class="card-header">
-          <h2>Primary Issuance Demand Curve &amp; Elasticity</h2>
-          <button type="button" class="btn-primary" id="btn-demand">Run Elasticity &amp; Cut-Off</button>
-        </div>
-        <div class="grid-2">
-          <div>
-            <label>Bid Book (<code>bid_yield,quantity</code> per line)
-              <textarea id="inp-bids" rows="7">0.01325,8314000000
-0.01350,12000000000
-0.01379,25608200000
-0.01410,15000000000
-0.01433,28899000000</textarea>
-            </label>
-            <div class="row-actions">
-              <label class="inline-field">Target Size <input id="inp-target" type="text" value="26557802400"></label>
-              <label class="inline-field">Bootstrap <input id="inp-boot" type="number" value="200" min="10" max="2000"></label>
-            </div>
-          </div>
-          <div>
-            <div class="svg-box" id="demand-chart"></div>
-          </div>
-        </div>
-        <div class="metrics-grid" id="demand-metrics"></div>
-      </div>
-    </section>
-
-    <!-- Tab 5: Curve & Z-Spread -->
-    <section class="tab-panel" id="panel-curve">
-      <div class="card">
-        <div class="card-header">
-          <h2>Zero-Curve Pricing &amp; Z-Spread Solver</h2>
-          <div class="row-actions">
-            <button type="button" class="btn-primary" id="btn-price-curve">Price from Curve</button>
-            <button type="button" class="btn-secondary" id="btn-solve-spread">Solve Z-Spread</button>
-          </div>
-        </div>
-        <div class="grid-4">
-          <label>Curve As-Of <input id="curve-as-of" type="date" value="2025-12-31"></label>
-          <label>Interpolation
-            <select id="curve-interp">
-              <option value="LINEAR" selected>LINEAR</option>
-              <option value="MONOTONE_CUBIC">MONOTONE_CUBIC</option>
-            </select>
+      <div id="viz-panel-demand" class="viz-panel hidden">
+        <div class="viz-caption">Cumulative Demand Q(P) vs. Dirty Price P &amp; Local Elasticity Tangent</div>
+        <div id="demand-svg-box" class="svg-stage"></div>
+        <div class="demand-inputs">
+          <label class="field">
+            <span>BID BOOK (bid_yield_dec, quantity)</span>
+            <textarea id="demand-bids-input" class="mono" rows="5">0.0390,850000000
+0.0405,1400000000
+0.0418,2650000000
+0.0430,1900000000
+0.0445,3100000000</textarea>
           </label>
-          <label>Flat Extrapolation
-            <select id="curve-flat">
-              <option value="true" selected>true</option>
-              <option value="false">false</option>
-            </select>
-          </label>
-          <label>Z-Spread (dec) <input id="curve-z-spread" type="text" value="0.0000"></label>
-          <label>Target Clean Price <input id="curve-clean-price" type="text" value="98.6000"></label>
-        </div>
-        <label>Zero Curve Points (<code>tenor_years,zero_rate</code> per line)
-          <textarea id="curve-points" rows="5">0.25,0.0367
-0.50,0.0359
-1.00,0.0348
-2.00,0.0347
-5.00,0.0373
-10.00,0.0418</textarea>
-        </label>
-        <div class="metrics-grid" id="curve-metrics"></div>
-        <h3>Curve Present Value Table</h3>
-        <div class="table-wrap">
-          <table id="curve-pv-table">
-            <thead><tr><th>Payment Date</th><th>Amount</th><th>t (yrs)</th><th>DF</th><th>PV</th></tr></thead>
-            <tbody></tbody>
-          </table>
+          <div class="btn-row">
+            <label class="field inline-grow"><span>TARGET SIZE</span><input id="demand-target" class="mono" type="text" value="5000000000"></label>
+            <button id="btn-run-demand" class="btn btn-primary" type="button">Fit Elasticity</button>
+          </div>
         </div>
       </div>
-    </section>
+    </aside>
   </main>
 
-  <script src="/static/app.js"></script>
+  <!-- Batch Stress-Test Drawer -->
+  <div id="batch-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="batch-drawer" class="drawer hidden" aria-label="10,000-Bond Batch Stress-Test Drawer">
+    <div class="pane-head">
+      <h2>10,000-BOND BATCH STRESS-TEST ENGINE</h2>
+      <button id="btn-close-batch" class="btn btn-ghost" type="button">Close</button>
+    </div>
+    <div class="drawer-body">
+      <p class="drawer-desc">
+        Generates and prices a deterministic 10,000-bond portfolio across varied coupons, tenors, and day-count conventions, or uploads a custom CSV to <span class="mono">/v1/batch/csv</span>.
+      </p>
+      <div class="btn-row">
+        <button id="btn-run-10k" class="btn btn-primary" type="button">Run 10,000-Bond Simulation</button>
+        <button id="btn-export-csv" class="btn btn-secondary" type="button" disabled>Export CSV</button>
+        <button id="btn-export-json" class="btn btn-secondary" type="button" disabled>Export JSON</button>
+      </div>
+      <div class="progress-track">
+        <div id="batch-progress-bar" class="progress-fill"></div>
+      </div>
+      <div id="batch-stats" class="kpi-grid batch-kpis"></div>
+      <div class="csv-upload-box">
+        <label class="field"><span>LIVE BACKEND CSV BATCH (/v1/batch/csv)</span>
+          <input id="batch-csv-file" type="file" accept=".csv">
+        </label>
+        <button id="btn-upload-csv" class="btn btn-accent" type="button">Upload &amp; Price CSV</button>
+      </div>
+      <div class="table-scroll drawer-table-wrap">
+        <table class="data-table mono" id="batch-preview-table">
+          <thead><tr><th>#</th><th>ISIN</th><th>CONVENTION</th><th>CLEAN</th><th>DIRTY</th><th>MOD DUR</th><th>DV01</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </aside>
+
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>
