@@ -1,0 +1,431 @@
+"""FastAPI application and REST endpoints (ADR-012..021)."""
+
+from __future__ import annotations
+
+import hmac
+import os
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, Request
+from fastapi.responses import JSONResponse
+
+from yieldforge.api.schemas import (
+    BatchRequest,
+    CurvePriceRequest,
+    CurveRefIn,
+    DemandRequest,
+    PriceRequest,
+    ScheduleRequest,
+    SpreadRequest,
+    YieldRequest,
+)
+from yieldforge.config import load_config
+from yieldforge.curves.spread import price_from_curve, z_spread_from_price
+from yieldforge.curves.zero_curve import CurvePoint, ZeroCurve
+from yieldforge.dates.schedule import build_schedule
+from yieldforge.demand.bookbuild import Bid, build_demand_curve, price_bids
+from yieldforge.demand.bootstrap import bootstrap_elasticity_ci
+from yieldforge.demand.cutoff import compute_cutoff, compute_demand_sensitivity
+from yieldforge.demand.elasticity import compute_arc_elasticity, fit_elasticity
+from yieldforge.domain.enums import (
+    BusinessDayConvention,
+    DayCount,
+    Frequency,
+    Interpolation,
+    StubRule,
+)
+from yieldforge.errors import (
+    BatchTimeoutError,
+    SolverError,
+    ValidationError,
+    YieldForgeError,
+)
+from yieldforge.fast.parity import verify_parity_yield
+from yieldforge.io.canonical import sha256_canonical
+from yieldforge.money import parse_decimal, quantize_price, quantize_rate
+from yieldforge.pricing.cashflows import build_cashflows
+from yieldforge.pricing.reference import price_bond, yield_from_price
+from yieldforge.services.batch_service import BatchItem, run_batch
+from yieldforge.services.manifest import RunManifest
+from yieldforge.version import get_version
+
+_CFG = load_config()
+app = FastAPI(title="YieldForge API", version=get_version()["version"])
+
+
+def _verify_api_key(x_api_key: str | None = Header(default=None)) -> None:
+    """Optional constant-time static API key check when YF_API_KEY is set."""
+    expected = os.environ.get("YF_API_KEY", "")
+    if expected and (x_api_key is None or not hmac.compare_digest(x_api_key, expected)):
+        raise ValidationError(code="UNAUTHORIZED", message="Invalid or missing X-API-Key.")
+
+
+@app.exception_handler(YieldForgeError)
+def yieldforge_error_handler(_request: Request, exc: YieldForgeError) -> JSONResponse:
+    """Map typed YieldForgeError to structured API error envelope."""
+    status = 400
+    if exc.code == "UNAUTHORIZED":
+        status = 401
+    elif exc.code == "PAYLOAD_TOO_LARGE":
+        status = 413
+    elif isinstance(exc, BatchTimeoutError):
+        status = 504
+    elif isinstance(exc, SolverError):
+        status = 422
+    return JSONResponse(
+        status_code=status,
+        content={"error": {"code": exc.code, "message": exc.message, "details": exc.details}},
+    )
+
+
+def _curve_from_ref(ref: CurveRefIn) -> ZeroCurve:
+    pts = tuple(
+        CurvePoint(
+            tenor_years=parse_decimal(p.tenor_years, "tenor_years"),
+            zero_rate=parse_decimal(p.zero_rate, "zero_rate"),
+        )
+        for p in ref.points
+    )
+    return ZeroCurve(
+        as_of=ref.as_of,
+        points=pts,
+        interpolation=ref.interpolation,
+        flat_extrapolation=ref.flat_extrapolation,
+    )
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    """Liveness and version check."""
+    ver = get_version()
+    return {"status": "ok", "version": ver["version"], "commit": ver["commit"]}
+
+
+@app.get("/v1/conventions", dependencies=[Depends(_verify_api_key)])
+def conventions() -> dict[str, Any]:
+    """Return supported enums, rounding policy, and solver tolerances."""
+    return {
+        "day_count": [e.value for e in DayCount],
+        "business_day": [e.value for e in BusinessDayConvention],
+        "frequency": [int(e) for e in Frequency],
+        "stub": [e.value for e in StubRule],
+        "interpolation": [e.value for e in Interpolation],
+        "rounding": {"price_dp": _CFG.price_dp, "rate_dp": _CFG.rate_dp},
+        "solver": {"tol": str(_CFG.solver_tol), "max_iter": _CFG.solver_max_iter},
+    }
+
+
+@app.post("/v1/schedule", dependencies=[Depends(_verify_api_key)])
+def schedule_endpoint(req: ScheduleRequest) -> dict[str, Any]:
+    """Generate deterministic cash-flow schedule from a TermSheet."""
+    ts = req.term_sheet.to_domain()
+    periods = build_schedule(ts)
+    cfs = build_cashflows(periods)
+    return {
+        "periods": [
+            {
+                "index": p.index,
+                "accrual_start": p.accrual_start.isoformat(),
+                "accrual_end": p.accrual_end.isoformat(),
+                "payment_date": p.payment_date.isoformat(),
+                "dcf": str(quantize_rate(p.dcf, _CFG.price_dp)),
+                "coupon_rate": str(p.coupon_rate),
+                "coupon_amount": str(quantize_price(p.coupon_amount, _CFG.price_dp)),
+                "principal": str(quantize_price(p.principal_amount, _CFG.price_dp)),
+                "outstanding_before": str(quantize_price(p.outstanding_before, _CFG.price_dp)),
+            }
+            for p in periods
+        ],
+        "cashflows": [
+            {
+                "date": cf.payment_date.isoformat(),
+                "coupon": str(quantize_price(cf.coupon, _CFG.price_dp)),
+                "principal": str(quantize_price(cf.principal, _CFG.price_dp)),
+            }
+            for cf in cfs
+        ],
+        "input_hash": sha256_canonical(req.model_dump(mode="json")),
+    }
+
+
+@app.post("/v1/price", dependencies=[Depends(_verify_api_key)])
+def price_endpoint(req: PriceRequest) -> dict[str, Any]:
+    """Price a bond from yield using the reference engine."""
+    ts = req.term_sheet.to_domain()
+    y = parse_decimal(req.yield_str, "yield")
+    res = price_bond(ts, req.settlement_date, y)
+    out = {
+        "clean_price": str(quantize_price(res.clean_price, _CFG.price_dp)),
+        "dirty_price": str(quantize_price(res.dirty_price, _CFG.price_dp)),
+        "accrued_interest": str(quantize_price(res.accrued_interest, _CFG.price_dp)),
+        "accrual_days": res.accrual_days,
+        "risk": {
+            "macaulay_duration": str(quantize_rate(res.risk.macaulay_duration, _CFG.price_dp)),
+            "modified_duration": str(quantize_rate(res.risk.modified_duration, _CFG.price_dp)),
+            "convexity": str(quantize_rate(res.risk.convexity, _CFG.price_dp)),
+            "dv01": str(quantize_price(res.risk.dv01, _CFG.price_dp)),
+        },
+        "pv_table": [
+            {
+                "date": r.payment_date.isoformat(),
+                "amount": str(quantize_price(r.amount, _CFG.price_dp)),
+                "t": str(quantize_rate(r.t_years, _CFG.price_dp)),
+                "df": str(quantize_rate(r.df, _CFG.rate_dp)),
+                "pv": str(quantize_price(r.pv, _CFG.price_dp)),
+            }
+            for r in res.pv_table
+        ],
+    }
+    manifest = RunManifest.build(
+        input_hash=sha256_canonical(req.model_dump(mode="json")),
+        output_hash=sha256_canonical(out),
+        engine="reference",
+    )
+    return {
+        **out,
+        "manifest": {
+            "input_hash": manifest.input_hash,
+            "output_hash": manifest.output_hash,
+            "code_version": manifest.code_version,
+        },
+    }
+
+
+@app.post("/v1/yield", dependencies=[Depends(_verify_api_key)])
+def yield_endpoint(req: YieldRequest) -> dict[str, Any]:
+    """Solve yield from clean price using bracketed Brent."""
+    ts = req.term_sheet.to_domain()
+    cp = parse_decimal(req.clean_price, "clean_price")
+    res = yield_from_price(ts, req.settlement_date, cp, config=_CFG)
+    out = {
+        "yield": str(quantize_rate(res.yield_decimal, _CFG.rate_dp)),
+        "iterations": res.iterations,
+        "residual": str(res.residual),
+        "price_check": str(quantize_price(res.price_check, _CFG.price_dp)),
+    }
+    manifest = RunManifest.build(
+        input_hash=sha256_canonical(req.model_dump(mode="json")),
+        output_hash=sha256_canonical(out),
+        engine="reference",
+    )
+    return {
+        **out,
+        "manifest": {
+            "input_hash": manifest.input_hash,
+            "output_hash": manifest.output_hash,
+            "code_version": manifest.code_version,
+        },
+    }
+
+
+@app.post("/v1/price/curve", dependencies=[Depends(_verify_api_key)])
+def price_curve_endpoint(req: CurvePriceRequest) -> dict[str, Any]:
+    """Price a bond against a zero curve with optional z-spread."""
+    ts = req.term_sheet.to_domain()
+    curve = _curve_from_ref(req.curve)
+    z = parse_decimal(req.z_spread, "z_spread")
+    res = price_from_curve(ts, req.settlement_date, curve, z_spread=z)
+    return {
+        "clean_price": str(quantize_price(res.clean_price, _CFG.price_dp)),
+        "dirty_price": str(quantize_price(res.dirty_price, _CFG.price_dp)),
+        "accrued_interest": str(quantize_price(res.accrued_interest, _CFG.price_dp)),
+        "accrual_days": res.accrual_days,
+        "pv_table": [
+            {
+                "date": r.payment_date.isoformat(),
+                "amount": str(quantize_price(r.amount, _CFG.price_dp)),
+                "t": str(quantize_rate(r.t_years, _CFG.price_dp)),
+                "df": str(quantize_rate(r.df, _CFG.rate_dp)),
+                "pv": str(quantize_price(r.pv, _CFG.price_dp)),
+            }
+            for r in res.pv_table
+        ],
+    }
+
+
+@app.post("/v1/spread", dependencies=[Depends(_verify_api_key)])
+def spread_endpoint(req: SpreadRequest) -> dict[str, Any]:
+    """Solve z-spread from clean price over a zero curve."""
+    ts = req.term_sheet.to_domain()
+    curve = _curve_from_ref(req.curve)
+    cp = parse_decimal(req.clean_price, "clean_price")
+    res = z_spread_from_price(ts, req.settlement_date, curve, cp, config=_CFG)
+    return {
+        "z_spread": str(quantize_rate(res.z_spread, _CFG.rate_dp)),
+        "residual": str(res.residual),
+    }
+
+
+@app.post("/v1/batch", dependencies=[Depends(_verify_api_key)])
+def batch_endpoint(req: BatchRequest) -> dict[str, Any]:
+    """Run deterministic JSON batch pricing (capped at max_json_batch_rows)."""
+    if len(req.items) > _CFG.max_json_batch_rows:
+        raise ValidationError(
+            code="PAYLOAD_TOO_LARGE",
+            message=f"JSON batch exceeds max_json_batch_rows ({_CFG.max_json_batch_rows}).",
+        )
+    items: list[BatchItem | Exception] = []
+    for it in req.items:
+        try:
+            ts = it.term_sheet.to_domain()
+            y_dec = parse_decimal(it.yield_str, "yield") if it.yield_str is not None else None
+            p_dec = parse_decimal(it.clean_price, "clean_price") if it.clean_price else None
+            items.append(BatchItem(ts, it.settlement_date, yield_decimal=y_dec, clean_price=p_dec))
+        except YieldForgeError as exc:
+            items.append(exc)
+
+    curve = _curve_from_ref(req.curve) if req.curve is not None else None
+    z_dec = parse_decimal(req.z_spread, "z_spread")
+    res = run_batch(
+        items,
+        engine=req.engine,
+        workers=req.workers,
+        config=_CFG,
+        curve=curve,
+        z_spread=z_dec,
+    )
+    return {
+        "status": res.status,
+        "n_items": res.n_items,
+        "n_errors": res.n_errors,
+        "results": [
+            {
+                "index": r.index,
+                "clean_price": str(r.clean_price),
+                "dirty_price": str(r.dirty_price),
+                "accrued_interest": str(r.accrued_interest),
+                "yield": str(r.yield_decimal) if r.yield_decimal is not None else None,
+                "z_spread": str(r.z_spread) if r.z_spread is not None else None,
+                "macaulay_duration": str(r.macaulay_duration),
+                "modified_duration": str(r.modified_duration),
+                "convexity": str(r.convexity),
+                "dv01": str(r.dv01),
+            }
+            for r in res.results
+        ],
+        "errors": [{"index": e.index, "code": e.code, "message": e.message} for e in res.errors],
+        "manifest": {
+            "input_hash": res.manifest.input_hash,
+            "output_hash": res.manifest.output_hash,
+            "engine": res.manifest.engine,
+            "workers": res.manifest.workers,
+            "fallback_count": res.manifest.fallback_count,
+            "code_version": res.manifest.code_version,
+        },
+    }
+
+
+@app.post("/v1/batch/verify", dependencies=[Depends(_verify_api_key)])
+def batch_verify_endpoint(req: BatchRequest) -> dict[str, Any]:
+    """Compare reference vs fast engine on a sample batch."""
+    if len(req.items) > _CFG.max_json_batch_rows:
+        raise ValidationError(
+            code="PAYLOAD_TOO_LARGE",
+            message=f"Verify batch exceeds max_json_batch_rows ({_CFG.max_json_batch_rows}).",
+        )
+    pairs = []
+    for it in req.items:
+        ts = it.term_sheet.to_domain()
+        if it.yield_str is None:
+            raise ValidationError("INVALID_TERM_SHEET", "verify requires yield per item.")
+        pairs.append((ts, it.settlement_date, parse_decimal(it.yield_str, "yield")))
+    report = verify_parity_yield(
+        pairs,
+        ref_clean_pricer=lambda ts, s, y: price_bond(ts, s, y).clean_price,
+        tolerance=_CFG.fast_parity_rel_tol,
+    )
+    return {
+        "max_rel_error": str(report.max_rel_error),
+        "p99_rel_error": str(report.p99_rel_error),
+        "worst_item": report.worst_item,
+        "tolerance": str(report.tolerance),
+        "passed": report.passed,
+    }
+
+
+@app.post("/v1/demand/elasticity", dependencies=[Depends(_verify_api_key)])
+def demand_endpoint(req: DemandRequest) -> dict[str, Any]:
+    """Estimate demand curve, log-log elasticity with bootstrap CI, and cut-off allotment."""
+    ts = req.term_sheet.to_domain()
+    bids = [
+        Bid(
+            bid_yield=parse_decimal(b.bid_yield, "bid_yield"),
+            quantity=parse_decimal(b.quantity, "quantity"),
+        )
+        for b in req.bids
+    ]
+    target = parse_decimal(req.target_size, "target_size")
+    priced = price_bids(ts, req.settlement_date, bids)
+    d_curve = build_demand_curve(priced)
+    fit = fit_elasticity(d_curve)
+    ci = (
+        bootstrap_elasticity_ci(
+            priced,
+            seed=req.seed,
+            n_bootstrap=req.n_bootstrap,
+            confidence=float(req.confidence),
+        )
+        if fit.epsilon is not None
+        else None
+    )
+    arc = compute_arc_elasticity(d_curve)
+    cutoff = compute_cutoff(priced, target)
+    sens = compute_demand_sensitivity(ts, req.settlement_date, priced, cutoff, fit)
+
+    out = {
+        "demand_curve": [
+            {
+                "price": str(quantize_price(pt.price, _CFG.price_dp)),
+                "yield": str(quantize_rate(pt.yield_decimal, _CFG.rate_dp)),
+                "cumulative_quantity": str(quantize_price(pt.cumulative_quantity, _CFG.price_dp)),
+            }
+            for pt in d_curve
+        ],
+        "elasticity": {
+            "epsilon": str(fit.epsilon) if fit.epsilon is not None else None,
+            "ci_low": str(ci.ci_low) if ci and ci.ci_low is not None else None,
+            "ci_high": str(ci.ci_high) if ci and ci.ci_high is not None else None,
+            "std_err": str(fit.std_err) if fit.std_err is not None else None,
+            "r_squared": str(fit.r_squared) if fit.r_squared is not None else None,
+            "n_points": fit.n_points,
+            "fit_warning": fit.fit_warning,
+        },
+        "local_elasticity": [
+            {
+                "price_from": str(quantize_price(row.price_from, _CFG.price_dp)),
+                "price_to": str(quantize_price(row.price_to, _CFG.price_dp)),
+                "arc_elasticity": str(row.arc_elasticity),
+            }
+            for row in arc
+        ],
+        "cutoff": {
+            "yield": str(quantize_rate(cutoff.cutoff_yield, _CFG.rate_dp)),
+            "price": str(quantize_price(cutoff.cutoff_price, _CFG.price_dp)),
+            "oversubscription": str(quantize_price(cutoff.oversubscription, _CFG.price_dp)),
+            "wa_allotment_yield": str(quantize_rate(cutoff.wa_allotment_yield, _CFG.rate_dp)),
+            "proceeds": str(quantize_price(cutoff.proceeds, _CFG.price_dp)),
+            "allotted": str(quantize_price(cutoff.allotted, _CFG.price_dp)),
+            "insufficient_demand": cutoff.insufficient_demand,
+        },
+        "sensitivity": {
+            "delta_demand_per_bp": str(quantize_price(sens.delta_demand_per_bp, _CFG.price_dp)),
+            "delta_demand_per_bp_model": (
+                str(quantize_price(sens.delta_demand_per_bp_model, _CFG.price_dp))
+                if sens.delta_demand_per_bp_model is not None
+                else None
+            ),
+        },
+    }
+    manifest = RunManifest.build(
+        input_hash=sha256_canonical(req.model_dump(mode="json")),
+        output_hash=sha256_canonical(out),
+        engine="reference",
+    )
+    return {
+        **out,
+        "manifest": {
+            "input_hash": manifest.input_hash,
+            "output_hash": manifest.output_hash,
+            "code_version": manifest.code_version,
+        },
+    }

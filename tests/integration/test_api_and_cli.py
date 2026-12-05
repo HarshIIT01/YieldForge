@@ -1,0 +1,167 @@
+"""End-to-end integration tests for FastAPI endpoints, OpenAPI contract, and CLI demo."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from yieldforge.api.app import app
+
+client = TestClient(app)
+
+
+def _sample_ts_json() -> dict[str, object]:
+    return {
+        "face_value": "100.00",
+        "coupon_rate": "0.08",
+        "structure": "FIXED",
+        "frequency": 2,
+        "day_count": "ACT_ACT_ICMA",
+        "business_day": "UNADJUSTED",
+        "calendar": "WEEKENDS",
+        "end_of_month": False,
+        "issue_date": "2024-03-15",
+        "maturity_date": "2028-03-15",
+        "stub": "SHORT_FIRST",
+        "redemption_pct": "100",
+    }
+
+
+def test_health_conventions_and_openapi_contract() -> None:
+    """Health, conventions, and OpenAPI schema expose required paths."""
+    r_health = client.get("/health")
+    assert r_health.status_code == 200
+    assert r_health.json()["status"] == "ok"
+
+    r_conv = client.get("/v1/conventions")
+    assert r_conv.status_code == 200
+    assert "ACT_ACT_ICMA" in r_conv.json()["day_count"]
+
+    r_openapi = client.get("/openapi.json")
+    assert r_openapi.status_code == 200
+    paths = r_openapi.json()["paths"]
+    for expected_path in (
+        "/health",
+        "/v1/conventions",
+        "/v1/schedule",
+        "/v1/price",
+        "/v1/yield",
+        "/v1/price/curve",
+        "/v1/spread",
+        "/v1/batch",
+        "/v1/batch/verify",
+        "/v1/demand/elasticity",
+    ):
+        assert expected_path in paths
+
+
+def test_price_yield_schedule_roundtrip_via_api() -> None:
+    """API /v1/schedule, /v1/price, and /v1/yield round-trip cleanly."""
+    ts = _sample_ts_json()
+    r_sched = client.post("/v1/schedule", json={"term_sheet": ts})
+    assert r_sched.status_code == 200
+    assert len(r_sched.json()["periods"]) == 8
+
+    r_price = client.post(
+        "/v1/price",
+        json={"term_sheet": ts, "settlement_date": "2025-05-10", "yield": "0.0750"},
+    )
+    assert r_price.status_code == 200
+    clean = r_price.json()["clean_price"]
+
+    r_yield = client.post(
+        "/v1/yield",
+        json={"term_sheet": ts, "settlement_date": "2025-05-10", "clean_price": clean},
+    )
+    assert r_yield.status_code == 200
+    assert abs(float(r_yield.json()["yield"]) - 0.075) < 1e-8
+
+
+def test_curve_spread_batch_and_demand_endpoints() -> None:
+    """API /v1/price/curve, /v1/spread, /v1/batch, /v1/batch/verify, and /v1/demand/elasticity."""
+    ts = _sample_ts_json()
+    curve = {
+        "as_of": "2025-01-15",
+        "interpolation": "LINEAR_ZERO",
+        "flat_extrapolation": True,
+        "points": [
+            {"tenor_years": "0.5", "zero_rate": "0.05"},
+            {"tenor_years": "5.0", "zero_rate": "0.07"},
+        ],
+    }
+    r_cp = client.post(
+        "/v1/price/curve",
+        json={
+            "term_sheet": ts,
+            "settlement_date": "2025-05-10",
+            "curve": curve,
+            "z_spread": "0.01",
+        },
+    )
+    assert r_cp.status_code == 200
+    clean = r_cp.json()["clean_price"]
+
+    r_sp = client.post(
+        "/v1/spread",
+        json={
+            "term_sheet": ts,
+            "settlement_date": "2025-05-10",
+            "curve": curve,
+            "clean_price": clean,
+        },
+    )
+    assert r_sp.status_code == 200
+    assert abs(float(r_sp.json()["z_spread"]) - 0.01) < 1e-8
+
+    r_batch = client.post(
+        "/v1/batch",
+        json={
+            "items": [
+                {"term_sheet": ts, "settlement_date": "2025-05-10", "yield": "0.07"},
+                {"term_sheet": ts, "settlement_date": "2030-05-10", "yield": "0.07"},
+            ],
+            "engine": "fast",
+            "workers": 1,
+        },
+    )
+    assert r_batch.status_code == 200
+    assert r_batch.json()["status"] == "completed_with_errors"
+    assert r_batch.json()["n_errors"] == 1
+
+    r_ver = client.post(
+        "/v1/batch/verify",
+        json={"items": [{"term_sheet": ts, "settlement_date": "2025-05-10", "yield": "0.07"}]},
+    )
+    assert r_ver.status_code == 200
+    assert r_ver.json()["passed"] is True
+
+    r_dem = client.post(
+        "/v1/demand/elasticity",
+        json={
+            "term_sheet": ts,
+            "settlement_date": "2025-05-10",
+            "bids": [
+                {"bid_yield": "0.05", "quantity": "1000"},
+                {"bid_yield": "0.06", "quantity": "1500"},
+                {"bid_yield": "0.07", "quantity": "2000"},
+            ],
+            "target_size": "3000",
+            "n_bootstrap": 50,
+        },
+    )
+    assert r_dem.status_code == 200
+    assert r_dem.json()["cutoff"]["insufficient_demand"] is False
+
+
+def test_extra_forbid_and_error_envelope() -> None:
+    """Unknown fields rejected (422) and YieldForgeError returns structured error JSON."""
+    ts = _sample_ts_json()
+    bad_ts = {**ts, "unknown_field": 123}
+    r_extra = client.post("/v1/schedule", json={"term_sheet": bad_ts})
+    assert r_extra.status_code == 422
+
+    r_err = client.post(
+        "/v1/price",
+        json={"term_sheet": ts, "settlement_date": "2030-01-01", "yield": "0.05"},
+    )
+    assert r_err.status_code == 400
+    assert r_err.json()["error"]["code"] == "SETTLEMENT_AFTER_MATURITY"

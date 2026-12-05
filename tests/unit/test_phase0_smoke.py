@@ -43,5 +43,9 @@ def test_config_and_version() -> None:
 
 
 def test_cli_demo_phase0() -> None:
-    """Phase 0 demo returns 'environment OK'."""
-    assert run_demo() == "environment OK"
+    """Demo pipeline runs end-to-end and outputs PASS summary."""
+    out = run_demo()
+    assert "[PASS] batch_parity" in out
+    assert "[PASS] determinism_w1_eq_w2" in out
+    assert "[PASS] curve_zspread_roundtrip" in out
+    assert "[PASS] demand_elasticity_cutoff" in out
