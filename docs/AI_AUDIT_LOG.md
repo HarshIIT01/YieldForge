@@ -50,3 +50,11 @@ Every real AI-generated error encountered during development (wrong formula, bad
 - **How it was detected:** `tests/adversarial/test_batch_adversarial.py::test_batch_error_isolation` with `workers=2` crashed with `BrokenProcessPool` in the Phase 4 test run.
 - **The fix:** Added `YieldForgeError.__reduce__` returning `(self.__class__, (self.code, self.message, self.details))`.
 - **Regression test:** `tests/adversarial/test_batch_adversarial.py::test_batch_error_isolation` with `workers=2` passes.
+
+### Incident 6 — Truncated Pareto DGP in synthetic elasticity test biased OLS slope
+- **Date / Phase:** 2026-12-05 / Phase 5
+- **What was generated:** `_synthetic_pareto_priced_bids` in `tests/statistical/test_elasticity_recovery.py` drew `u = rng.uniform(0.02, 1.0)`.
+- **Why it was wrong:** Truncating `u >= 0.02` caps reservation prices and bends `ln D(P)` sharply downward at high prices (`D(P) ∝ (P_min/P)^ε − 0.02`), biasing `ε̂` upward (`2.28` vs `2.00`) and reducing 95% CI coverage to `78.5%`.
+- **How it was detected:** `test_elasticity_parameter_recovery_and_ci_coverage` failed with `mean_est=2.2805` and `coverage=0.785`.
+- **The fix:** Used untruncated `u = 1.0 - rng.random(size=n_bids)` so the DGP obeys `D(P) ∝ P^(−ε)` across the support.
+- **Regression test:** `tests/statistical/test_elasticity_recovery.py` re-run to verify unbiased recovery and CI coverage.
