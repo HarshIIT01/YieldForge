@@ -76,4 +76,13 @@ P1 step and amortization schedules are **JSON-only** in API; in CSV batch they a
 ## ADR-021 — Concurrency/process model · ACCEPTED
 Heavy routes are plain `def` (run in threadpool) or use `run_in_executor`; never run CPU work on the event loop. Uvicorn runs `--workers 1` (documented; SQLite single-writer lock relies on it). Process pool created once at startup using `spawn` context (works on Windows and Linux). Timeouts: enforced by input caps (periods/bond, rows, bootstrap iterations) **and** per-chunk deadlines in batch — on deadline the pool is terminated and the run returns `completed_with_errors` / `TIMEOUT` for unfinished chunks. Per-request cancellation of CPU loops is bounded by caps, not preemption.
 
+## ADR-022 — ACT/ACT ICMA quasi-coupon stub construction · PROPOSED
+**Context:** `ACT_ACT_ICMA` requires quasi-coupon reference periods for short/long first and last stubs (`SPEC_AMENDMENTS_v1` edit #8).
+**Proposed Decision:**
+1. Quasi-coupon boundaries `q_i` are unadjusted dates stepped by `m = 12/f` months honoring `end_of_month`.
+2. For `SHORT_FIRST` / `LONG_FIRST`, step backward from `accrual_end` (`p_end`) until `q_0 <= accrual_start` (`p_start`).
+3. For `SHORT_LAST` / `LONG_LAST`, step forward from `accrual_start` (`p_start`) until `q_k >= accrual_end` (`p_end`).
+4. For any sub-interval `[t_1, t_2] <= [p_start, p_end]`, sum `days(overlap([t_1, t_2], [q_i, q_{i+1}])) / (f * days(q_i, q_{i+1}))` across all overlapping quasi-coupon periods.
+**Status:** PROPOSED — awaiting candidate approval before implementing ICMA stub logic in `dates/daycount.py` and `dates/schedule.py`.
+
 <!-- Append new ADRs below. -->
