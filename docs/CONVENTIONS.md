@@ -29,20 +29,19 @@ For start date $d_1 = (Y_1, M_1, D_1)$ and end date $d_2 = (Y_2, M_2, D_2)$ with
      $$\text{DCF}(d_1, d_2) = \sum_{y} \frac{\text{days\_in\_year}(d_1, d_2, y)}{\text{year\_length}(y)}$$
      where $\text{year\_length}(y) = 366$ if $y$ is a leap year, else $365$.
 
-6. **`ACT_ACT_ICMA` (Actual/Actual ICMA — PROPOSED ADR-022):**
-   Requires coupon frequency $f \in \{1, 2, 4, 12\}$ (months per period $m = 12 / f$) and the unadjusted accrual period $[p_{\text{start}}, p_{\text{end}}]$ (plus stub/EOM metadata when $[p_{\text{start}}, p_{\text{end}}]$ is a stub).
-   - **Regular period:** When $p_{\text{end}} = \text{add\_months}(p_{\text{start}}, m, \text{eom})$:
-     $$\text{DCF}(t_1, t_2; [p_{\text{start}}, p_{\text{end}}]) = \frac{(t_2 - t_1).\text{days}}{f \cdot (p_{\text{end}} - p_{\text{start}}).\text{days}}$$
-     For the full regular period ($t_1 = p_{\text{start}}, t_2 = p_{\text{end}}$), this equals $1 / f$ exactly.
-   - **Stub periods (quasi-coupon reference periods):**
-     - All quasi-coupon boundaries $q_i$ are **unadjusted** dates stepping by $m = 12/f$ months while honoring `end_of_month`.
-     - **First stub (`SHORT_FIRST` / `LONG_FIRST`):** Step **backward** from $p_{\text{end}}$ in $m$-month steps to generate $q_k = p_{\text{end}}, q_{k-1}, \dots, q_0$ until $q_0 \le p_{\text{start}}$.
-       - *Short first stub* ($k=1$, $q_0 < p_{\text{start}} < q_1 = p_{\text{end}}$): single quasi-coupon reference period $[q_0, q_1]$; $\text{DCF}(t_1, t_2) = \frac{(t_2 - t_1).\text{days}}{f \cdot (q_1 - q_0).\text{days}}$.
-       - *Long first stub* ($k \ge 2$, e.g. $q_0 \le p_{\text{start}} < q_1 < q_2 = p_{\text{end}}$): sum over each quasi-coupon period $[q_i, q_{i+1}]$ overlapping $(t_1, t_2)$:
-         $$\text{DCF}(t_1, t_2) = \sum_{i=0}^{k-1} \frac{\max(0, (\min(t_2, q_{i+1}) - \max(t_1, q_i)).\text{days})}{f \cdot (q_{i+1} - q_i).\text{days}}$$
-     - **Last stub (`SHORT_LAST` / `LONG_LAST`):** Step **forward** from $p_{\text{start}}$ in $m$-month steps to generate $q_0 = p_{\text{start}}, q_1, \dots, q_k$ until $q_k \ge p_{\text{end}}$.
-       - *Short last stub* ($k=1$, $q_0 = p_{\text{start}} < p_{\text{end}} < q_1$): single quasi-coupon reference period $[q_0, q_1]$.
-       - *Long last stub* ($k \ge 2$, e.g. $q_0 = p_{\text{start}} < q_1 < p_{\text{end}} \le q_2$): sum over each quasi-coupon period $[q_i, q_{i+1}]$ overlapping $(t_1, t_2)$ using the same formula above.
+6. **`ACT_ACT_ICMA` (Actual/Actual ICMA — ADR-022 ACCEPTED):**
+   Requires coupon frequency $f \in \{1, 2, 4, 12\}$ (months per period $m = 12 / f$) and the bond's schedule periods (each carrying `is_stub` and its unadjusted quasi-coupon boundaries $q_0, \dots, q_k$).
+   - **Anchor ± `i·m` rule (no iterative stepping):** Every schedule date and quasi-coupon boundary is computed directly as `add_months(anchor, ±i * m, end_of_month)` with day clamping (or EOM snap when `end_of_month=True` and `anchor` is month-end). "Regular period" status (`is_stub=False`) is decided by the schedule generator, never re-derived from `p_start`.
+   - **Anchors:**
+     - *FIRST-stub variants (`SHORT_FIRST`, `LONG_FIRST`):* schedule generates backward from `anchor = maturity_date` (or backward from `maturity_date` to `first_coupon_date` when `first_coupon_date` is given). Quasi-coupon boundaries for a first stub step backward from `anchor = p_end` (`p_end - i·m`).
+     - *LAST-stub variants (`SHORT_LAST`, `LONG_LAST`):* schedule generates forward from `anchor = first_coupon_date` if provided (with `[issue_date, first_coupon_date]` as the initial period), or `anchor = issue_date` if none. Quasi-coupon boundaries for a last stub step forward from `anchor = p_start` (`p_start + i·m`).
+   - **Single-period formula** for $[t_1, t_2] \subseteq [p_{\text{start}}, p_{\text{end}}]$:
+     - *Regular period* (`is_stub=False`, single reference period $[p_{\text{start}}, p_{\text{end}}]$):
+       $$\text{DCF}(t_1, t_2; [p_{\text{start}}, p_{\text{end}}]) = \frac{(t_2 - t_1).\text{days}}{f \cdot (p_{\text{end}} - p_{\text{start}}).\text{days}}$$
+       (Equals $1/f$ for the full regular period.)
+     - *Stub period* (`is_stub=True`, quasi-coupon periods $[q_i, q_{i+1}]$):
+       $$\text{DCF}(t_1, t_2) = \sum_{i=0}^{k-1} \frac{\max(0, (\min(t_2, q_{i+1}) - \max(t_1, q_i)).\text{days})}{f \cdot (q_{i+1} - q_i).\text{days}}$$
+   - **Multi-period intervals:** When $[t_1, t_2]$ spans multiple schedule periods, split $[t_1, t_2]$ at every schedule period boundary, apply the single-period ICMA formula per piece using that period's own `quasi_periods`, and sum. For $k$ regular periods with remaining fraction $w$ in the current period, this equals $w + (k - 1) / f$.
 
 ---
 

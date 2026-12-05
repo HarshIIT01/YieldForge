@@ -76,13 +76,13 @@ P1 step and amortization schedules are **JSON-only** in API; in CSV batch they a
 ## ADR-021 — Concurrency/process model · ACCEPTED
 Heavy routes are plain `def` (run in threadpool) or use `run_in_executor`; never run CPU work on the event loop. Uvicorn runs `--workers 1` (documented; SQLite single-writer lock relies on it). Process pool created once at startup using `spawn` context (works on Windows and Linux). Timeouts: enforced by input caps (periods/bond, rows, bootstrap iterations) **and** per-chunk deadlines in batch — on deadline the pool is terminated and the run returns `completed_with_errors` / `TIMEOUT` for unfinished chunks. Per-request cancellation of CPU loops is bounded by caps, not preemption.
 
-## ADR-022 — ACT/ACT ICMA quasi-coupon stub construction · PROPOSED
+## ADR-022 — ACT/ACT ICMA quasi-coupon stub construction · ACCEPTED (amended)
 **Context:** `ACT_ACT_ICMA` requires quasi-coupon reference periods for short/long first and last stubs (`SPEC_AMENDMENTS_v1` edit #8).
-**Proposed Decision:**
-1. Quasi-coupon boundaries `q_i` are unadjusted dates stepped by `m = 12/f` months honoring `end_of_month`.
-2. For `SHORT_FIRST` / `LONG_FIRST`, step backward from `accrual_end` (`p_end`) until `q_0 <= accrual_start` (`p_start`).
-3. For `SHORT_LAST` / `LONG_LAST`, step forward from `accrual_start` (`p_start`) until `q_k >= accrual_end` (`p_end`).
-4. For any sub-interval `[t_1, t_2] <= [p_start, p_end]`, sum `days(overlap([t_1, t_2], [q_i, q_{i+1}])) / (f * days(q_i, q_{i+1}))` across all overlapping quasi-coupon periods.
-**Status:** PROPOSED — awaiting candidate approval before implementing ICMA stub logic in `dates/daycount.py` and `dates/schedule.py`.
+**Decision (with candidate amendments):**
+1. **Anchor ± `i·m` arithmetic (no iterative stepping):** All schedule dates and quasi-coupon boundaries `q_i` are computed directly as `add_months(anchor, ±i * m, end_of_month)` (with day clamping or EOM rule), never by iterative stepping. "Regular period" status (`is_stub=False`) is decided by the schedule generator, never re-derived by forward stepping from `period.accrual_start`.
+2. **Schedule & quasi-coupon anchors:**
+   - **FIRST-stub variants (`SHORT_FIRST`, `LONG_FIRST`):** Schedule generates backward from `anchor = maturity_date` (stopping at `first_coupon_date` if provided, else stepping backward past `issue_date`). Quasi-coupon boundaries for a first stub use `anchor = p_end` (`first_coupon_date` or first regular grid date) stepping backward (`-i * m`).
+   - **LAST-stub variants (`SHORT_LAST`, `LONG_LAST`):** Schedule generates forward from `anchor = first_coupon_date` if provided (with `[issue_date, first_coupon_date]` as the first period), or `anchor = issue_date` if none. Quasi-coupon boundaries for a last stub use `anchor = p_start` (last regular grid date) stepping forward (`+i * m`).
+3. **Multi-period splitting:** The `ACT_ACT_ICMA` day-count function accepts intervals `[t_1, t_2]` spanning multiple schedule periods by splitting `[t_1, t_2]` at every schedule period boundary, applying the single-period ICMA formula per piece with that period's own quasi-coupon dates, and summing. For regular periods, `DCF` reduces to `w + (k - 1)/f`.
 
 <!-- Append new ADRs below. -->

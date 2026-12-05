@@ -34,3 +34,11 @@ Every real AI-generated error encountered during development (wrong formula, bad
 - **How it was detected:** `ruff check src tests` and `ruff format --check src tests` failed during Phase 0 gate runs.
 - **The fix:** Wrapped the long string in `src/yieldforge/money.py` and reordered imports in `tests/unit/test_phase0_smoke.py`.
 - **Regression test:** `ruff check src tests` and `ruff format --check src tests` both passed across all 21 files.
+
+### Incident 4 — Golden test expected values computed at default 28-digit Decimal precision
+- **Date / Phase:** 2026-12-05 / Phase 1
+- **What was generated:** `BASIC_GOLDEN_CASES` in `tests/golden/test_daycount_golden.py` evaluated `Decimal(181) / Decimal(365)` at module import time (default 28-digit `Decimal` context), then asserted `<= 1e-35` against `year_fraction(...)` (which runs at 40-digit `decimal_context()`).
+- **Why it was wrong:** 28-digit division differs from 40-digit division at `~1e-29`, causing 25 false failures against the `1e-35` assertion.
+- **How it was detected:** `pytest` Phase 1 gate run failed 25 parameterized cases in `test_basic_daycount_golden`.
+- **The fix:** Stored exact rational `fractions.Fraction` values in `BASIC_GOLDEN_CASES` and converted `Decimal(num) / Decimal(den)` inside `decimal_context()`.
+- **Regression test:** All parameterized cases in `tests/golden/test_daycount_golden.py` pass within `1e-35`.
