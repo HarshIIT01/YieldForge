@@ -237,3 +237,44 @@ def test_csv_upload_and_sqlite_runs(tmp_path: Path, monkeypatch: MonkeyPatch) ->
     r_missing = client.get("/v1/runs/does_not_exist")
     assert r_missing.status_code == 404
     assert r_missing.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_security_headers_api_key_and_rate_limit(monkeypatch: MonkeyPatch) -> None:
+    """Verify security headers, constant-time API key auth, and 429 rate limiting."""
+    from yieldforge.api.app import _RATE_LIMITER
+
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    assert r_home.headers.get("x-content-type-options") == "nosniff"
+    assert r_home.headers.get("x-frame-options") == "DENY"
+    assert r_home.headers.get("referrer-policy") == "no-referrer"
+    assert r_home.headers.get("content-security-policy") == "default-src 'self'"
+
+    monkeypatch.setenv("YF_API_KEY", "test-secret-key")
+    r_unauth = client.get("/v1/conventions")
+    assert r_unauth.status_code == 401
+    assert r_unauth.json()["error"]["code"] == "UNAUTHORIZED"
+
+    r_auth = client.get("/v1/conventions", headers={"X-API-Key": "test-secret-key"})
+    assert r_auth.status_code == 200
+    assert r_auth.headers.get("cache-control") == "no-store"
+
+    orig_limit = _RATE_LIMITER.limit_rpm
+    _RATE_LIMITER.reset()
+    _RATE_LIMITER.limit_rpm = 2
+    try:
+        assert (
+            client.get("/v1/conventions", headers={"X-API-Key": "test-secret-key"}).status_code
+            == 200
+        )
+        assert (
+            client.get("/v1/conventions", headers={"X-API-Key": "test-secret-key"}).status_code
+            == 200
+        )
+        r_429 = client.get("/v1/conventions", headers={"X-API-Key": "test-secret-key"})
+        assert r_429.status_code == 429
+        assert r_429.json()["error"]["code"] == "RATE_LIMITED"
+        assert r_429.headers.get("retry-after") == "60"
+    finally:
+        _RATE_LIMITER.limit_rpm = orig_limit
+        _RATE_LIMITER.reset()

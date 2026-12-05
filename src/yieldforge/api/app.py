@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import defaultdict, deque
 from email.parser import BytesParser
 from email.policy import default as email_default
 from functools import lru_cache
 import hmac
 import os
 from pathlib import Path
+import time
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, Query, Request
@@ -104,11 +107,73 @@ async def _body_size_middleware(request: Request, call_next: Any) -> Any:
     return await call_next(request)
 
 
+class _RateLimiter:
+    """In-memory per-IP sliding-window rate limiter (60-second window)."""
+
+    def __init__(self, limit_rpm: int) -> None:
+        self.limit_rpm = limit_rpm
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def allow(self, client_ip: str) -> bool:
+        if self.limit_rpm <= 0:
+            return True
+        now = time.monotonic()
+        cutoff = now - 60.0
+        bucket = self._hits[client_ip]
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= self.limit_rpm:
+            return False
+        bucket.append(now)
+        return True
+
+    def reset(self) -> None:
+        self._hits.clear()
+
+
+_RATE_LIMITER = _RateLimiter(_CFG.rate_limit_rpm)
+
+
 @app.middleware("http")
-async def _csp_header_middleware(request: Request, call_next: Any) -> Any:
-    """Attach Content-Security-Policy on UI routes (SECURITY.md §6)."""
-    response = await call_next(request)
-    if request.url.path == "/" or request.url.path.startswith("/static/"):
+async def _security_headers_middleware(request: Request, call_next: Any) -> Any:
+    """Enforce rate limit, request timeout, and HTTP security headers (SECURITY.md)."""
+    path = request.url.path
+    if path.startswith("/v1/"):
+        client_ip = request.client.host if request.client else "unknown"
+        if not _RATE_LIMITER.allow(client_ip):
+            return JSONResponse(
+                status_code=429,
+                headers={"Retry-After": "60"},
+                content={
+                    "error": {
+                        "code": "RATE_LIMITED",
+                        "message": "Rate limit exceeded; retry after 60 seconds.",
+                        "details": {"limit_rpm": _RATE_LIMITER.limit_rpm},
+                    }
+                },
+            )
+        try:
+            response = await asyncio.wait_for(call_next(request), timeout=_CFG.request_timeout_s)
+        except TimeoutError:
+            return JSONResponse(
+                status_code=504,
+                content={
+                    "error": {
+                        "code": "TIMEOUT",
+                        "message": f"Request exceeded {_CFG.request_timeout_s}s timeout.",
+                        "details": {},
+                    }
+                },
+            )
+        response.headers["Cache-Control"] = "no-store"
+    else:
+        response = await call_next(request)
+
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    if path == "/" or path.startswith("/static/"):
         response.headers["Content-Security-Policy"] = "default-src 'self'"
     return response
 
@@ -376,7 +441,7 @@ def price_curve_endpoint(req: CurvePriceRequest) -> dict[str, Any]:
     curve = _curve_from_ref(req.curve)
     z = parse_decimal(req.z_spread, "z_spread")
     res = price_from_curve(ts, req.settlement_date, curve, z_spread=z, calendar=cal)
-    return {
+    out = {
         "clean_price": str(quantize_price(res.clean_price, _CFG.price_dp)),
         "dirty_price": str(quantize_price(res.dirty_price, _CFG.price_dp)),
         "accrued_interest": str(quantize_price(res.accrued_interest, _CFG.price_dp)),
@@ -392,6 +457,21 @@ def price_curve_endpoint(req: CurvePriceRequest) -> dict[str, Any]:
             for r in res.pv_table
         ],
     }
+    manifest = RunManifest.build(
+        input_hash=sha256_canonical(req.model_dump(mode="json")),
+        output_hash=sha256_canonical(out),
+        engine="reference",
+    )
+    record_run(
+        endpoint="/v1/price/curve",
+        engine="reference",
+        n_items=1,
+        n_errors=0,
+        input_hash=manifest.input_hash,
+        output_hash=manifest.output_hash,
+        code_version=manifest.code_version,
+    )
+    return out
 
 
 @app.post("/v1/spread", dependencies=[Depends(_verify_api_key)])
@@ -402,10 +482,25 @@ def spread_endpoint(req: SpreadRequest) -> dict[str, Any]:
     curve = _curve_from_ref(req.curve)
     cp = parse_decimal(req.clean_price, "clean_price")
     res = z_spread_from_price(ts, req.settlement_date, curve, cp, calendar=cal, config=_CFG)
-    return {
+    out = {
         "z_spread": str(quantize_rate(res.z_spread, _CFG.rate_dp)),
         "residual": str(res.residual),
     }
+    manifest = RunManifest.build(
+        input_hash=sha256_canonical(req.model_dump(mode="json")),
+        output_hash=sha256_canonical(out),
+        engine="reference",
+    )
+    record_run(
+        endpoint="/v1/spread",
+        engine="reference",
+        n_items=1,
+        n_errors=0,
+        input_hash=manifest.input_hash,
+        output_hash=manifest.output_hash,
+        code_version=manifest.code_version,
+    )
+    return out
 
 
 def _serialize_batch_response(endpoint: str, res: BatchResult) -> dict[str, Any]:

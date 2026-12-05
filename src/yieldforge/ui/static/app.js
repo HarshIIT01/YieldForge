@@ -509,8 +509,18 @@ async function init() {
   $("btn-run-10k").addEventListener("click", run10kBatchSimulation);
 
   $("btn-export-csv").addEventListener("click", () => {
+    const sanitizeCsvCell = (v) => {
+      const s = String(v);
+      return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    };
     const header = "index,isin,convention,clean_price,dirty_price,modified_duration,dv01\n";
-    const body = lastBatchRows.map((r) => `${r.index},${r.isin},${r.convention},${r.cleanPrice},${r.dirtyPrice},${r.modifiedDuration},${r.dv01}`).join("\n");
+    const body = lastBatchRows
+      .map((r) =>
+        [r.index, r.isin, r.convention, r.cleanPrice, r.dirtyPrice, r.modifiedDuration, r.dv01]
+          .map(sanitizeCsvCell)
+          .join(","),
+      )
+      .join("\n");
     downloadBlob("yieldforge_10k_stress.csv", "text/csv", header + body);
   });
   $("btn-export-json").addEventListener("click", () => {

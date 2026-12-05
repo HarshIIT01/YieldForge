@@ -65,7 +65,6 @@ mypy_path = "src"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
-    "oracle: external QuantLib oracle comparison tests (skip if QuantLib unavailable)",
     "slow: long-running property or statistical tests",
 ]
 
