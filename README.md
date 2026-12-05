@@ -34,9 +34,23 @@ To run lint, typecheck, tests, and benchmarks inside the container:
 docker run --rm yieldforge:local sh -c "ruff check src tests && ruff format --check src tests && mypy --strict src tests && pytest -o cache_dir=/tmp/.pytest_cache"
 ```
 
+## Deployment (REST API via Docker Compose)
+
+Deploy the FastAPI service (`--workers 1`) on port `8000`:
+
+```powershell
+docker compose up -d --build
+```
+
+Then open **`http://127.0.0.1:8000/docs`** (Swagger UI) or **`http://127.0.0.1:8000/health`**. Stop with `docker compose down`.
+
+## Data Sources
+
+`data/sample/` contains real U.S. government open-data datasets (`api.fiscaldata.treasury.gov` Notes/Bonds & auction tranches, `home.treasury.gov` 2025-12-31 yield curve, `opm.gov` 2025–2026 Federal holidays). See `data/sample/README.md`.
+
 ## Limitations
 
 - **Interfaces:** Interface is **CLI + FastAPI REST/OpenAPI only** (static HTML UI, multipart CSV upload route, and SQLite persistence are not implemented).
-- **Elasticity model:** Constant-elasticity $\ln D(P) = a - \varepsilon \ln P$ is an approximation; finite bid-book staircases violate OLS independence, so bootstrap CIs are approximate.
-- **Calendars & conventions:** Bundled holidays are `SYNTHETIC` samples only; US-NASD 30/360 Feb EOM and ex-coupon periods are not implemented.
+- **Elasticity model:** Constant-elasticity $\ln D(P) = a - \varepsilon \ln P$ is an approximation; finite bid-book staircases violate OLS independence, so bootstrap CIs are approximate. Note that `bidbook.csv` has 3 published auction summary tranches (`low_yield`, `avg_med_yield`, `high_yield`), as individual investor tickets are not publicly disclosed.
+- **Calendars & conventions:** US-NASD 30/360 Feb EOM and ex-coupon periods are not implemented.
 - **API auth:** Single-tenant demo (`YF_API_KEY` optional, Uvicorn `--workers 1`).

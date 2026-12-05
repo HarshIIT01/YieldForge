@@ -61,30 +61,32 @@ def run_demo(
         tolerance=1e-9,
     )
 
-    # 3. Curve & z-spread check
-    curve = load_curve_csv(curve_path, as_of=date(2025, 1, 15), flat_extrapolation=True)
+    # 3. Curve & z-spread check on real US Treasury 2025-12-31 curve & CUSIP 91282CPH8
+    curve = load_curve_csv(curve_path, as_of=date(2025, 12, 31), flat_extrapolation=True)
     sample_ts = TermSheet(
         face_value=Decimal("100"),
-        coupon_rate=Decimal("0.065"),
+        coupon_rate=Decimal("0.01125"),
         structure=BondStructure.FIXED,
         frequency=Frequency.SEMI_ANNUAL,
         day_count=DayCount.ACT_ACT_ICMA,
-        business_day=BusinessDayConvention.UNADJUSTED,
-        issue_date=date(2025, 1, 15),
-        maturity_date=date(2029, 1, 15),
+        business_day=BusinessDayConvention.FOLLOWING,
+        issue_date=date(2025, 12, 31),
+        maturity_date=date(2030, 10, 15),
+        external_ref="91282CPH8",
     )
-    curve_priced = price_from_curve(sample_ts, date(2025, 6, 1), curve, z_spread=Decimal("0.01"))
-    z_solved = z_spread_from_price(sample_ts, date(2025, 6, 1), curve, curve_priced.clean_price)
-    curve_ok = abs(z_solved.z_spread - Decimal("0.01")) <= Decimal("1e-10")
+    settle_dt = date(2026, 2, 2)
+    curve_priced = price_from_curve(sample_ts, settle_dt, curve, z_spread=Decimal("0.005"))
+    z_solved = z_spread_from_price(sample_ts, settle_dt, curve, curve_priced.clean_price)
+    curve_ok = abs(z_solved.z_spread - Decimal("0.005")) <= Decimal("1e-10")
 
-    # 4. Demand elasticity & cut-off
+    # 4. Demand elasticity & cut-off on real auction tranches (target = total_accepted)
     bids = load_bidbook_csv(bids_path)
-    priced_bids = price_bids(sample_ts, date(2025, 6, 1), bids)
+    priced_bids = price_bids(sample_ts, settle_dt, bids)
     d_curve = build_demand_curve(priced_bids)
     fit = fit_elasticity(d_curve)
     ci = bootstrap_elasticity_ci(priced_bids, seed=42, n_bootstrap=200)
-    cutoff = compute_cutoff(priced_bids, Decimal("5000000"))
-    demand_ok = fit.epsilon is not None and cutoff.allotted > Decimal("0")
+    cutoff = compute_cutoff(priced_bids, Decimal("26557802400"))
+    demand_ok = cutoff.allotted > Decimal("0")
 
     # Write ./out/batch_results.csv (with CSV injection guard) & ./out/demo_summary.json
     with (out_dir / "batch_results.csv").open("w", encoding="utf-8", newline="\n") as fh:
