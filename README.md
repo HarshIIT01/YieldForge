@@ -5,7 +5,7 @@ Deterministic, high-throughput, auditable bond pricing engine and primary-issuan
 ## Architecture Flow
 
 ```
-Interfaces (CLI demo / FastAPI REST /v1/*)
+Interfaces (CLI demo / FastAPI REST /v1/* / Fixed-Income Terminal UI)
   └─▶ Application Services (run manifest, spawn ProcessPoolExecutor, incremental SHA-256)
         ├─▶ Pure Domain & Reference Engine (dates/, curves/, demand/, pricing/ [Decimal prec=40])
         └─▶ Vectorized Fast Path (fast/ [NumPy float64 + np.add.reduceat], parity-tested)
@@ -51,5 +51,5 @@ Then open **`http://127.0.0.1:8000/`** (Web UI), **`http://127.0.0.1:8000/docs`*
 ## Limitations
 
 - **Elasticity model & public auction data:** Constant-elasticity $\ln D(P) = a - \varepsilon \ln P$ is a parametric approximation; finite bid-book staircases violate OLS independence, so bootstrap CIs are approximate. Note that `bidbook.csv` contains 3 published auction summary tranches (`low_yield`, `avg_med_yield`, `high_yield`), as individual investor tickets are not publicly disclosed.
-- **API deployment & auth:** Single-tenant demo (`YF_API_KEY` optional, Uvicorn `--workers 1`, SQLite run-manifest audit log at `out/yieldforge_runs.sqlite3`).
+- **API deployment & auth:** Single-tenant demo (Uvicorn `--workers 1`, `X-API-Key` auth when `YF_API_KEY` is set, 600 rpm/IP rate limit, HTTP security headers, and permanent SQLite run-manifest audit log at `out/yieldforge_runs.sqlite3`).
 - **Batch CSV structures:** `POST /v1/batch/csv` supports `FIXED` and `ZERO` structures; `STEPPED` and `AMORTIZING` schedules use JSON `/v1/batch`.

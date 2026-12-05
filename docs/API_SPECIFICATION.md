@@ -103,8 +103,12 @@ Res
 ```
 Errors: `EMPTY_BOOK` (4xx). Note: `INSUFFICIENT_DEMAND` is returned as a response flag (`insufficient_demand: true`, HTTP 200) with full allotment; `< 3` distinct price points or `ε̂ ≤ 0` returns HTTP 200 with `elasticity.epsilon/ci_* = null` and `fit_warning = "DEGENERATE_FIT"`.
 
-### `GET /v1/runs/{run_id}` / `GET /v1/runs?limit=` (if persistence enabled)
+### `POST /v1/batch/csv?engine=fast&workers=1`
+Accepts `text/csv` or `multipart/form-data` CSV batch upload (`FIXED`/`ZERO`), returning the standard batch pricing response and persisting the run manifest to SQLite.
+
+### `GET /v1/runs/{run_id}` / `GET /v1/runs?limit=20`
+Lists or fetches SQLite-persisted run manifests (`404 NOT_FOUND` if missing).
 
 ## Error codes (stable)
-`INVALID_TERM_SHEET, INVALID_DATE_ORDER, UNSUPPORTED_CONVENTION, SETTLEMENT_AFTER_MATURITY, SETTLEMENT_BEFORE_ISSUE, NEGATIVE_OR_ZERO_FACE, YIELD_OUT_OF_BOUNDS, SOLVER_NO_BRACKET, SOLVER_NO_CONVERGENCE, CURVE_INVALID, CURVE_EXTRAPOLATION_LIMIT, EMPTY_BOOK, PAYLOAD_TOO_LARGE, TIMEOUT, INTERNAL_ERROR`.
+`INVALID_TERM_SHEET, INVALID_DATE_ORDER, UNSUPPORTED_CONVENTION, SETTLEMENT_AFTER_MATURITY, SETTLEMENT_BEFORE_ISSUE, NEGATIVE_OR_ZERO_FACE, YIELD_OUT_OF_BOUNDS, SOLVER_NO_BRACKET, SOLVER_NO_CONVERGENCE, CURVE_INVALID, CURVE_EXTRAPOLATION_LIMIT, EMPTY_BOOK, PAYLOAD_TOO_LARGE, UNAUTHORIZED, NOT_FOUND, RATE_LIMITED, TIMEOUT, INTERNAL_ERROR`.
 `INTERNAL_ERROR` must never be returned for user-input problems; tests fuzz for it.

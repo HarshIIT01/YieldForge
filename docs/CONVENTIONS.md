@@ -14,11 +14,10 @@ For start date $d_1 = (Y_1, M_1, D_1)$ and end date $d_2 = (Y_2, M_2, D_2)$ with
 2. **`ACT_360` (Actual/360):**
    $$\text{DCF}(d_1, d_2) = \frac{(d_2 - d_1).\text{days}}{360}$$
 
-3. **`THIRTY_360_BOND` (ISDA 30/360 Bond Basis):**
-   - Let $D_1' = \min(D_1, 30)$.
-   - Let $D_2' = 30$ if $D_2 = 31$ and $D_1' = 30$, else $D_2$.
+3. **`THIRTY_360_BOND` (ISDA 30/360 Bond Basis) & `THIRTY_360_US` (US-NASD 30/360):**
+   - For `THIRTY_360_BOND`: $D_1' = \min(D_1, 30)$, and $D_2' = 30$ if $D_2 = 31$ and $D_1' = 30$, else $D_2$.
+   - For `THIRTY_360_US`: applies February EOM adjustments ($D_2 \to 30$ if both are last day of Feb; $D_1 \to 30$ if last day of Feb or $31$; $D_2 \to 30$ if $31$ and $D_1'=30$).
    - $$\text{DCF}(d_1, d_2) = \frac{360(Y_2 - Y_1) + 30(M_2 - M_1) + (D_2' - D_1')}{360}$$
-   *(Note: US-NASD February EOM rule is not implemented; documented limitation per ADR-011.)*
 
 4. **`THIRTY_E_360` (30E/360 Eurobond Basis):**
    - Let $D_1' = \min(D_1, 30)$ and $D_2' = \min(D_2, 30)$.

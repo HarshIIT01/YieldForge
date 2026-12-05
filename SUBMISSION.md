@@ -30,7 +30,7 @@ YieldForge solves Problem 1: constructing a deterministic, high-throughput bond 
 
 ## 3. User Interface Design (wherever applicable)
 
-YieldForge provides: (1) a one-command CLI demo (`python -m yieldforge.cli.main`) printing a `PASS`/`FAIL` verification summary and writing `./out/`; (2) a typed FastAPI REST API (`/v1/*`) with OpenAPI docs at `/docs`; and (3) an offline vanilla HTML/CSS/JS Web UI at `/` (`Content-Security-Policy: default-src 'self'`, no CDN) with tabs for Price/Yield, Schedule, Fast Batch & Parity, and Demand Elasticity (inline SVG chart).
+YieldForge provides: (1) a CLI demo (`python -m yieldforge.cli.main`) printing a `PASS`/`FAIL` verification summary and writing `./out/`; (2) a typed FastAPI REST API (`/v1/*`, `/v1/batch/csv`, `/v1/runs`) with OpenAPI docs at `/docs`; and (3) an offline 4-quadrant Institutional Fixed-Income Terminal at `/` (`CSP: default-src 'self'`, no CDN, TypeScript contracts in `ui/ts/`) featuring a Term-Sheet Inspector, live `±100 bps` curve shock KPI matrix, cash-flow schedule grid, SVG term-structure/elasticity plots, and a 10,000-bond batch stress-test drawer.
 
 ## 4. System Architecture & Technical Approach
 
