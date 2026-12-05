@@ -78,7 +78,7 @@ def compute_accrued_interest(
                     frequency=term_sheet.frequency,
                     periods=periods,
                 )
-                accrued = period.outstanding_before * period.coupon_rate * dcf
+                accrued = Decimal("0")  # MUTATION 3: wrong accrued fraction
                 acc_days = days_between(period.accrual_start, settlement_date, term_sheet.day_count)
                 return accrued, acc_days
 

@@ -29,7 +29,7 @@ def is_leap_year(year: int) -> bool:
 
 def _thirty_360_days(start: date, end: date, *, eurobond: bool) -> int:
     """Compute the 30/360 numerator day count for Bond Basis or 30E/360."""
-    d1 = min(start.day, 30)
+    d1 = start.day  # MUTATION 1: missing min(start.day, 30)
     d2 = min(end.day, 30) if eurobond else (30 if (end.day == 31 and d1 == 30) else end.day)
     return 360 * (end.year - start.year) + 30 * (end.month - start.month) + (d2 - d1)
 
