@@ -11,17 +11,21 @@ Interfaces (CLI demo / FastAPI REST /v1/*)
         └─▶ Vectorized Fast Path (fast/ [NumPy float64 + np.add.reduceat], parity-tested)
 ```
 
-## Quick Start
+## Quick Start (One-Command Execution)
 
+**Docker (Linux / macOS):**
 ```bash
-make run
+docker build -t yieldforge:local . && docker run --rm yieldforge:local
 ```
 
-### Docker (PowerShell / cross-platform)
-
+**Docker (Windows PowerShell):**
 ```powershell
-docker build -t yieldforge:local .
-docker run --rm yieldforge:local
+docker build -t yieldforge:local . ; if ($?) { docker run --rm yieldforge:local }
+```
+
+**Local Python (if Python 3.12 + dependencies are installed):**
+```bash
+make run
 ```
 
 To run lint, typecheck, tests, and benchmarks inside the container:

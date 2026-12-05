@@ -3,7 +3,7 @@
 Candidate Name: Harshit Goswami
 Institution & Roll Identifier: VIT Chennai | 23BAI1300
 GitHub Repository Link: https://github.com/HarshIIT01/YieldForge.git
-Target Commit Hash: 90612c2c23fa9fdb29a36352d6be997f10c1d2b2
+Target Commit Hash: c3ec31eed12e09048a148f7fa3a1f572ac13f3d1
 
 ## 1. Problem Definition
 
@@ -50,7 +50,8 @@ Measured inside `python:3.12-slim` Docker on Linux WSL2 (16 logical cores, Pytho
 
 ## 8. AI Assistance Audit Log (Mandatory)
 
-Six genuine AI errors were logged and fixed in `docs/AI_AUDIT_LOG.md`, including:
+Built with **Antigravity IDE (Gemini)**. Eight genuine AI errors were logged and fixed in `docs/AI_AUDIT_LOG.md`, including:
 1. Non-root Docker `/app/.ruff_cache` permission failure (fixed via `/tmp/*` cache env vars).
 2. `YieldForgeError` missing `__reduce__` crashing `spawn` `ProcessPoolExecutor` with `BrokenProcessPool` (fixed with `__reduce__`).
 3. Truncated Pareto DGP (`u >= 0.02`) biasing OLS elasticity (`2.28` vs `2.00`, `78.5%` CI coverage; fixed to untruncated Pareto yielding `1.9074`, `92.5%` coverage).
+4. Un-reverted mutation-test edits committed in `8dc0112`, caught via `docker build` + `docker run` and reverted in `c3ec31e`.
