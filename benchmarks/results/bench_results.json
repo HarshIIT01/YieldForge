@@ -6,88 +6,180 @@
     "logical_cores": 16,
     "in_docker": true
   },
-  "reference_1k": {
-    "p50_ms": 604.54,
-    "bonds_per_sec": 1654.2
-  },
+  "reference_scaling": [
+    {
+      "n_bonds": 1000,
+      "reps": 30,
+      "end_to_end_ms": {
+        "p50_ms": 636.223,
+        "p95_ms": 677.035,
+        "p99_ms": 697.641
+      },
+      "end_to_end_bonds_per_sec": 1571.8
+    },
+    {
+      "n_bonds": 10000,
+      "reps": 5,
+      "end_to_end_ms": {
+        "p50_ms": 6507.099,
+        "p95_ms": 6584.058,
+        "p99_ms": 6595.237
+      },
+      "end_to_end_bonds_per_sec": 1536.8
+    }
+  ],
   "fast_scaling": [
     {
       "n_bonds": 1000,
       "reps": 30,
-      "pack_ms": 249.007,
-      "discount_latency": {
-        "p50_ms": 0.174,
-        "p95_ms": 0.265,
-        "p99_ms": 0.291
+      "pack_ms": {
+        "p50_ms": 244.52,
+        "p95_ms": 254.7,
+        "p99_ms": 286.774
       },
-      "discount_bonds_per_sec": 5763007.8,
-      "end_to_end_bonds_per_sec": 4013.2
+      "discount_ms": {
+        "p50_ms": 0.298,
+        "p95_ms": 0.354,
+        "p99_ms": 0.381
+      },
+      "serialize_ms": {
+        "p50_ms": 1.44,
+        "p95_ms": 1.572,
+        "p99_ms": 1.614
+      },
+      "end_to_end_ms": {
+        "p50_ms": 246.256,
+        "p95_ms": 256.458,
+        "p99_ms": 288.523
+      },
+      "discount_only_bonds_per_sec": 3355704.7,
+      "end_to_end_bonds_per_sec": 4060.8
     },
     {
       "n_bonds": 10000,
       "reps": 30,
-      "pack_ms": 2533.216,
-      "discount_latency": {
-        "p50_ms": 3.885,
-        "p95_ms": 4.01,
-        "p99_ms": 4.029
+      "pack_ms": {
+        "p50_ms": 2528.053,
+        "p95_ms": 2702.944,
+        "p99_ms": 2766.803
       },
-      "discount_bonds_per_sec": 2574259.0,
-      "end_to_end_bonds_per_sec": 3941.5
+      "discount_ms": {
+        "p50_ms": 3.462,
+        "p95_ms": 5.253,
+        "p99_ms": 6.14
+      },
+      "serialize_ms": {
+        "p50_ms": 14.279,
+        "p95_ms": 16.476,
+        "p99_ms": 17.032
+      },
+      "end_to_end_ms": {
+        "p50_ms": 2548.853,
+        "p95_ms": 2723.991,
+        "p99_ms": 2785.065
+      },
+      "discount_only_bonds_per_sec": 2888503.8,
+      "end_to_end_bonds_per_sec": 3923.3
     },
     {
       "n_bonds": 100000,
       "reps": 5,
-      "pack_ms": 25683.085,
-      "discount_latency": {
-        "p50_ms": 36.832,
-        "p95_ms": 37.797,
-        "p99_ms": 37.894
+      "pack_ms": {
+        "p50_ms": 24697.69,
+        "p95_ms": 25190.539,
+        "p99_ms": 25266.802
       },
-      "discount_bonds_per_sec": 2714997.1,
-      "end_to_end_bonds_per_sec": 3888.0
+      "discount_ms": {
+        "p50_ms": 33.032,
+        "p95_ms": 36.433,
+        "p99_ms": 37.096
+      },
+      "serialize_ms": {
+        "p50_ms": 152.329,
+        "p95_ms": 158.008,
+        "p99_ms": 159.026
+      },
+      "end_to_end_ms": {
+        "p50_ms": 24877.94,
+        "p95_ms": 25377.913,
+        "p99_ms": 25458.127
+      },
+      "discount_only_bonds_per_sec": 3027367.4,
+      "end_to_end_bonds_per_sec": 4019.6
+    }
+  ],
+  "worker_scaling_10k": [
+    {
+      "workers": 1,
+      "n_bonds": 10000,
+      "end_to_end_ms": {
+        "p50_ms": 2799.732,
+        "p95_ms": 2839.394,
+        "p99_ms": 2840.697
+      },
+      "end_to_end_bonds_per_sec": 3571.8
+    },
+    {
+      "workers": 2,
+      "n_bonds": 10000,
+      "end_to_end_ms": {
+        "p50_ms": 2860.513,
+        "p95_ms": 2955.617,
+        "p99_ms": 2962.739
+      },
+      "end_to_end_bonds_per_sec": 3495.9
+    },
+    {
+      "workers": 4,
+      "n_bonds": 10000,
+      "end_to_end_ms": {
+        "p50_ms": 2104.966,
+        "p95_ms": 2116.589,
+        "p99_ms": 2117.466
+      },
+      "end_to_end_bonds_per_sec": 4750.7
     }
   ],
   "profile_5k_top": [
     {
-      "func": "enum.py:1128:__new__",
-      "ncalls": 73056,
-      "cumtime_s": 0.016
+      "func": "daycount.py:63:_act_act_isda",
+      "ncalls": 19477,
+      "cumtime_s": 0.0852
     },
     {
-      "func": "contextlib.py:141:__exit__",
-      "ncalls": 120818,
-      "cumtime_s": 0.15
+      "func": "enum.py:1128:__new__",
+      "ncalls": 73056,
+      "cumtime_s": 0.0163
     },
     {
       "func": "<string>:2:__init__",
       "ncalls": 73056,
-      "cumtime_s": 0.0803
+      "cumtime_s": 0.0851
     },
     {
-      "func": "daycount.py:63:_act_act_isda",
-      "ncalls": 19477,
-      "cumtime_s": 0.0811
-    },
-    {
-      "func": "batch_engine.py:49:price_batch_yield",
-      "ncalls": 1,
-      "cumtime_s": 0.0017
-    },
-    {
-      "func": "daycount.py:75:_act_act_icma",
-      "ncalls": 18884,
-      "cumtime_s": 0.1827
+      "func": "contextlib.py:141:__exit__",
+      "ncalls": 120818,
+      "cumtime_s": 0.1529
     },
     {
       "func": "schedule.py:186:_principal_for_period",
       "ncalls": 73056,
-      "cumtime_s": 0.028
+      "cumtime_s": 0.0298
     },
     {
       "func": "packing.py:74:pack_bonds",
       "ncalls": 1,
-      "cumtime_s": 2.3495
+      "cumtime_s": 2.4266
+    },
+    {
+      "func": "packing.py:47:_accrued_decimal",
+      "ncalls": 5000,
+      "cumtime_s": 0.0537
+    },
+    {
+      "func": "daycount.py:75:_act_act_icma",
+      "ncalls": 18884,
+      "cumtime_s": 0.1931
     }
   ]
 }

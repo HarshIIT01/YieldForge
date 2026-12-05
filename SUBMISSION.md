@@ -39,13 +39,14 @@ Strict inward dependency layering: `api`/`cli` → `services` → core (`dates`,
 ## 6. Empirical Benchmarks & Performance Metrics
 
 Measured inside `python:3.12-slim` Docker on Linux WSL2 (16 logical cores, Python 3.12.16, NumPy 2.5.5; `benchmarks/results/bench_results.json`):
-- **Reference engine (1,000 bonds):** `p50 = 604.54 ms` (`1,654.2 bonds/s`).
-- **Fast discounting (`price_batch_yield`):** `0.174 ms` for 1k (`5.76M bonds/s`), `3.885 ms` for 10k (`2.57M bonds/s`), `36.832 ms` for 100k (`2.71M bonds/s`).
-- **End-to-end (`pack_bonds` + discount):** `249.0 ms` + `0.174 ms` for 1k (`4,013.2 bonds/s`), `25.68 s` + `36.8 ms` for 100k (`3,888.0 bonds/s`).
+- **Reference end-to-end (`run_batch` + canonical JSON):** `1,571.8 bonds/s` at 1k (`p50 = 636.2 ms`, `p99 = 697.6 ms`); `1,536.8 bonds/s` at 10k (`p50 = 6,507.1 ms`).
+- **Fast end-to-end (`pack + discount + serialize`):** `4,060.8 bonds/s` at 1k (`p50 = 246.3 ms`); `3,923.3 bonds/s` at 10k (`p50 = 2,548.9 ms`); `4,019.6 bonds/s` at 100k (`p50 = 24,877.9 ms`: pack `24,697.7 ms`, discount `33.0 ms`, serialize `152.3 ms`).
+- **Fast discounting stage only (`price_batch_yield`):** `3.36M bonds/s` (1k), `2.89M bonds/s` (10k), `3.03M bonds/s` (100k).
+- **Worker scaling (`run_batch`, 10k bonds):** `3,571.8` (1 worker), `3,495.9` (2 workers), `4,750.7 bonds/s` (4 workers, `spawn` overhead limits speedup to `1.33x`).
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
-`cProfile` on 5,000 bonds confirms `pack_bonds` (`2.3495 s`)—specifically Python schedule generation and `Decimal` DCF/`localcontext()` calls (`daycount.py:_act_act_icma` `0.1827 s`)—dominates over NumPy discounting (`0.0017 s`). Scaling 10× requires caching packed schedules by term-sheet hash, persisting Arrow/NPY arrays, or porting schedule generation to a compiled extension.
+`cProfile` on 5,000 bonds proves `pack_bonds` (`2.4266 s`, >99% of end-to-end runtime)—Python schedule generation, `Decimal` DCF, and `localcontext()` (`120,818` calls)—is the true bottleneck, not NumPy discounting (`33.0 ms` at 100k). Scaling 10× requires caching packed schedules by term-sheet hash, persisting Arrow/NPY arrays, or porting schedule generation to a compiled extension.
 
 ## 8. AI Assistance Audit Log (Mandatory)
 

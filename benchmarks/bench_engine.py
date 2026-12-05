@@ -1,4 +1,4 @@
-"""Benchmark harness for reference vs fast engine with environment capture."""
+"""End-to-end benchmark harness for reference vs fast engine with stage breakdown."""
 
 from __future__ import annotations
 
@@ -20,20 +20,22 @@ from yieldforge.domain.enums import (
     BondStructure,
     BusinessDayConvention,
     DayCount,
+    EngineType,
     Frequency,
 )
 from yieldforge.domain.models import TermSheet
 from yieldforge.fast.batch_engine import price_batch_yield
 from yieldforge.fast.packing import pack_bonds
-from yieldforge.pricing.reference import price_bond
+from yieldforge.io.canonical import canonical_dumps
+from yieldforge.services.batch_service import BatchItem, run_batch
 
 
-def _generate_bonds(n: int, seed: int = 42) -> list[tuple[TermSheet, date, Decimal]]:
+def _generate_batch_items(n: int, seed: int = 42) -> list[BatchItem]:
     rng = random.Random(seed)
     day_counts = list(DayCount)
     freqs = list(Frequency)
     base_issue = date(2023, 1, 1)
-    items: list[tuple[TermSheet, date, Decimal]] = []
+    items: list[BatchItem] = []
     for _ in range(n):
         issue = base_issue + timedelta(days=rng.randint(0, 365))
         maturity = issue + timedelta(days=rng.randint(365, 1825))
@@ -48,23 +50,96 @@ def _generate_bonds(n: int, seed: int = 42) -> list[tuple[TermSheet, date, Decim
             issue_date=issue,
             maturity_date=maturity,
         )
-        items.append((ts, settle, Decimal("0.06")))
+        items.append(BatchItem(ts, settle, yield_decimal=Decimal("0.06")))
     return items
 
 
 def _percentiles_ms(ns_list: list[int]) -> dict[str, float]:
     ms = np.asarray(ns_list, dtype=np.float64) / 1e6
     return {
-        "p50_ms": float(np.percentile(ms, 50)),
-        "p95_ms": float(np.percentile(ms, 95)),
-        "p99_ms": float(np.percentile(ms, 99)),
+        "p50_ms": round(float(np.percentile(ms, 50)), 3),
+        "p95_ms": round(float(np.percentile(ms, 95)), 3),
+        "p99_ms": round(float(np.percentile(ms, 99)), 3),
     }
 
 
-def run_benchmarks(
-    out_path: Path = Path("benchmarks/results/bench_results.json"),
-) -> dict[str, Any]:
-    """Run warm-up + timed benchmarks and cProfile bottleneck analysis."""
+def _bench_fast_e2e(items: list[BatchItem], reps: int) -> dict[str, Any]:
+    n_bonds = len(items)
+    pairs = [(it.term_sheet, it.settlement_date) for it in items]
+    yields = np.asarray([float(it.yield_decimal or 0) for it in items], dtype=np.float64)
+
+    # Warm-up (3 runs discarded)
+    for _ in range(min(3, reps)):
+        p = pack_bonds(pairs)
+        price_batch_yield(p, yields)
+
+    pack_ns: list[int] = []
+    disc_ns: list[int] = []
+    ser_ns: list[int] = []
+    e2e_ns: list[int] = []
+
+    for _ in range(reps):
+        t0 = time.perf_counter_ns()
+        packed = pack_bonds(pairs)
+        t1 = time.perf_counter_ns()
+        out = price_batch_yield(packed, yields)
+        t2 = time.perf_counter_ns()
+        _ = canonical_dumps(
+            {
+                "clean": [round(float(x), 8) for x in out.clean_price],
+                "dirty": [round(float(x), 8) for x in out.dirty_price],
+            }
+        )
+        t3 = time.perf_counter_ns()
+        pack_ns.append(t1 - t0)
+        disc_ns.append(t2 - t1)
+        ser_ns.append(t3 - t2)
+        e2e_ns.append(t3 - t0)
+
+    e2e_stats = _percentiles_ms(e2e_ns)
+    disc_stats = _percentiles_ms(disc_ns)
+    pack_stats = _percentiles_ms(pack_ns)
+    ser_stats = _percentiles_ms(ser_ns)
+
+    e2e_p50_s = e2e_stats["p50_ms"] / 1000.0
+    disc_p50_s = disc_stats["p50_ms"] / 1000.0
+    return {
+        "n_bonds": n_bonds,
+        "reps": reps,
+        "pack_ms": pack_stats,
+        "discount_ms": disc_stats,
+        "serialize_ms": ser_stats,
+        "end_to_end_ms": e2e_stats,
+        "discount_only_bonds_per_sec": round(n_bonds / disc_p50_s, 1) if disc_p50_s > 0 else 0.0,
+        "end_to_end_bonds_per_sec": round(n_bonds / e2e_p50_s, 1) if e2e_p50_s > 0 else 0.0,
+    }
+
+
+def _bench_reference_e2e(items: list[BatchItem], reps: int) -> dict[str, Any]:
+    n_bonds = len(items)
+    for _ in range(min(2, reps)):
+        run_batch(items, engine=EngineType.REFERENCE, workers=1)
+
+    e2e_ns: list[int] = []
+    for _ in range(reps):
+        t0 = time.perf_counter_ns()
+        res = run_batch(items, engine=EngineType.REFERENCE, workers=1)
+        _ = canonical_dumps([r.to_canonical_dict() for r in res.results])
+        t1 = time.perf_counter_ns()
+        e2e_ns.append(t1 - t0)
+
+    stats = _percentiles_ms(e2e_ns)
+    p50_s = stats["p50_ms"] / 1000.0
+    return {
+        "n_bonds": n_bonds,
+        "reps": reps,
+        "end_to_end_ms": stats,
+        "end_to_end_bonds_per_sec": round(n_bonds / p50_s, 1) if p50_s > 0 else 0.0,
+    }
+
+
+def run_benchmarks(out_path: Path = Path("benchmarks/results/bench_results.json")) -> dict[str, Any]:
+    """Run warm-up + timed end-to-end benchmarks and cProfile bottleneck analysis."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     env_info = {
@@ -75,60 +150,43 @@ def run_benchmarks(
         "in_docker": Path("/.dockerenv").exists(),
     }
 
-    sizes = [(1_000, 30), (10_000, 30), (100_000, 5)]
-    scaling: list[dict[str, Any]] = []
+    items_1k = _generate_batch_items(1_000)
+    items_10k = _generate_batch_items(10_000)
+    items_100k = _generate_batch_items(100_000)
 
-    for n_bonds, reps in sizes:
-        items = _generate_bonds(n_bonds)
-        pairs = [(ts, s) for ts, s, _ in items]
-        yields = np.asarray([float(y) for _, _, y in items], dtype=np.float64)
+    fast_scaling = [
+        _bench_fast_e2e(items_1k, reps=30),
+        _bench_fast_e2e(items_10k, reps=30),
+        _bench_fast_e2e(items_100k, reps=5),
+    ]
+    ref_scaling = [
+        _bench_reference_e2e(items_1k, reps=30),
+        _bench_reference_e2e(items_10k, reps=5),
+    ]
 
-        # Measure packing once + discount reps
-        t0 = time.perf_counter_ns()
-        packed = pack_bonds(pairs)
-        pack_ms = (time.perf_counter_ns() - t0) / 1e6
-
-        for _ in range(3):
-            price_batch_yield(packed, yields)
-
-        disc_ns: list[int] = []
-        for _ in range(reps):
-            s_ns = time.perf_counter_ns()
-            price_batch_yield(packed, yields)
-            disc_ns.append(time.perf_counter_ns() - s_ns)
-
-        stats = _percentiles_ms(disc_ns)
-        p50_s = stats["p50_ms"] / 1000.0
-        discount_throughput = n_bonds / p50_s if p50_s > 0 else 0.0
-        total_ms = pack_ms + stats["p50_ms"]
-        e2e_throughput = n_bonds / (total_ms / 1000.0) if total_ms > 0 else 0.0
-
-        scaling.append(
+    # Parallel worker scaling on 10k items (end-to-end run_batch)
+    worker_scaling: list[dict[str, Any]] = []
+    for w in (1, 2, 4):
+        run_batch(items_10k, engine=EngineType.FAST, workers=w)  # warm-up
+        w_ns: list[int] = []
+        for _ in range(5):
+            t0 = time.perf_counter_ns()
+            run_batch(items_10k, engine=EngineType.FAST, workers=w)
+            w_ns.append(time.perf_counter_ns() - t0)
+        w_stats = _percentiles_ms(w_ns)
+        worker_scaling.append(
             {
-                "n_bonds": n_bonds,
-                "reps": reps,
-                "pack_ms": round(pack_ms, 3),
-                "discount_latency": {k: round(v, 3) for k, v in stats.items()},
-                "discount_bonds_per_sec": round(discount_throughput, 1),
-                "end_to_end_bonds_per_sec": round(e2e_throughput, 1),
+                "workers": w,
+                "n_bonds": 10_000,
+                "end_to_end_ms": w_stats,
+                "end_to_end_bonds_per_sec": round(10_000 / (w_stats["p50_ms"] / 1000.0), 1),
             }
         )
 
-    # Reference engine comparison on 1,000 bonds (3 reps)
-    ref_items = _generate_bonds(1_000)
-    ref_ns: list[int] = []
-    for _ in range(3):
-        s_ns = time.perf_counter_ns()
-        for ts, settle, y in ref_items:
-            price_bond(ts, settle, y)
-        ref_ns.append(time.perf_counter_ns() - s_ns)
-    ref_p50_ms = float(np.median(np.asarray(ref_ns, dtype=np.float64) / 1e6))
-    ref_throughput = 1_000.0 / (ref_p50_ms / 1000.0)
-
-    # cProfile end-to-end 5,000 bonds to identify true bottleneck
-    prof_items = _generate_bonds(5_000)
-    prof_pairs = [(ts, s) for ts, s, _ in prof_items]
-    prof_yields = np.asarray([float(y) for _, _, y in prof_items], dtype=np.float64)
+    # cProfile end-to-end 5,000 bonds
+    prof_items = _generate_batch_items(5_000)
+    prof_pairs = [(it.term_sheet, it.settlement_date) for it in prof_items]
+    prof_yields = np.asarray([float(it.yield_decimal or 0) for it in prof_items], dtype=np.float64)
     profiler = cProfile.Profile()
     profiler.enable()
     p_pack = pack_bonds(prof_pairs)
@@ -151,11 +209,9 @@ def run_benchmarks(
 
     result = {
         "environment": env_info,
-        "reference_1k": {
-            "p50_ms": round(ref_p50_ms, 2),
-            "bonds_per_sec": round(ref_throughput, 1),
-        },
-        "fast_scaling": scaling,
+        "reference_scaling": ref_scaling,
+        "fast_scaling": fast_scaling,
+        "worker_scaling_10k": worker_scaling,
         "profile_5k_top": top_funcs,
     }
     out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
