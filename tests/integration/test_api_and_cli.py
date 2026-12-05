@@ -163,6 +163,7 @@ def test_extra_forbid_and_error_envelope() -> None:
     bad_ts = {**ts, "unknown_field": 123}
     r_extra = client.post("/v1/schedule", json={"term_sheet": bad_ts})
     assert r_extra.status_code == 422
+    assert r_extra.json()["error"]["code"] == "INVALID_TERM_SHEET"
 
     r_err = client.post(
         "/v1/price",
@@ -170,3 +171,26 @@ def test_extra_forbid_and_error_envelope() -> None:
     )
     assert r_err.status_code == 400
     assert r_err.json()["error"]["code"] == "SETTLEMENT_AFTER_MATURITY"
+
+
+def test_calendar_resolution_and_unknown_rejected() -> None:
+    """US_FEDERAL calendar resolves and unknown calendars fail closed with 400."""
+    ts = _sample_ts_json()
+    r_fed = client.post("/v1/schedule", json={"term_sheet": {**ts, "calendar": "US_FEDERAL"}})
+    assert r_fed.status_code == 200
+
+    r_bad = client.post("/v1/schedule", json={"term_sheet": {**ts, "calendar": "MARS_CAL"}})
+    assert r_bad.status_code == 400
+    assert r_bad.json()["error"]["code"] == "UNSUPPORTED_CONVENTION"
+
+
+def test_json_body_size_cap() -> None:
+    """POST body exceeding 10 MB returns 413 PAYLOAD_TOO_LARGE."""
+    oversized = b'{"pad":"' + (b"x" * (10 * 1024 * 1024 + 100)) + b'"}'
+    r = client.post(
+        "/v1/schedule",
+        content=oversized,
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 413
+    assert r.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"

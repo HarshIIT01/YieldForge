@@ -12,7 +12,10 @@
       <span class="logo">YieldForge</span>
       <span class="subtitle">Deterministic Decimal &amp; Vectorized NumPy Bond Engine</span>
     </div>
-    <div class="status-pill" id="health-pill">Checking API...</div>
+    <div class="row-actions">
+      <input id="api-key-input" type="password" placeholder="X-API-Key (optional)" aria-label="Optional X-API-Key">
+      <div class="status-pill" id="health-pill">Checking API...</div>
+    </div>
   </header>
 
   <nav class="tabs" role="tablist">
@@ -20,6 +23,7 @@
     <button class="tab" data-tab="schedule">Schedule</button>
     <button class="tab" data-tab="batch">Batch &amp; Parity</button>
     <button class="tab" data-tab="demand">Demand Elasticity</button>
+    <button class="tab" data-tab="curve">Curve &amp; Z-Spread</button>
     <a class="tab-link" href="/docs" target="_blank" rel="noopener">OpenAPI /docs</a>
   </nav>
 
@@ -174,6 +178,52 @@
           </div>
         </div>
         <div class="metrics-grid" id="demand-metrics"></div>
+      </div>
+    </section>
+
+    <!-- Tab 5: Curve & Z-Spread -->
+    <section class="tab-panel" id="panel-curve">
+      <div class="card">
+        <div class="card-header">
+          <h2>Zero-Curve Pricing &amp; Z-Spread Solver</h2>
+          <div class="row-actions">
+            <button type="button" class="btn-primary" id="btn-price-curve">Price from Curve</button>
+            <button type="button" class="btn-secondary" id="btn-solve-spread">Solve Z-Spread</button>
+          </div>
+        </div>
+        <div class="grid-4">
+          <label>Curve As-Of <input id="curve-as-of" type="date" value="2025-12-31"></label>
+          <label>Interpolation
+            <select id="curve-interp">
+              <option value="LINEAR" selected>LINEAR</option>
+              <option value="MONOTONE_CUBIC">MONOTONE_CUBIC</option>
+            </select>
+          </label>
+          <label>Flat Extrapolation
+            <select id="curve-flat">
+              <option value="true" selected>true</option>
+              <option value="false">false</option>
+            </select>
+          </label>
+          <label>Z-Spread (dec) <input id="curve-z-spread" type="text" value="0.0000"></label>
+          <label>Target Clean Price <input id="curve-clean-price" type="text" value="98.6000"></label>
+        </div>
+        <label>Zero Curve Points (<code>tenor_years,zero_rate</code> per line)
+          <textarea id="curve-points" rows="5">0.25,0.0367
+0.50,0.0359
+1.00,0.0348
+2.00,0.0347
+5.00,0.0373
+10.00,0.0418</textarea>
+        </label>
+        <div class="metrics-grid" id="curve-metrics"></div>
+        <h3>Curve Present Value Table</h3>
+        <div class="table-wrap">
+          <table id="curve-pv-table">
+            <thead><tr><th>Payment Date</th><th>Amount</th><th>t (yrs)</th><th>DF</th><th>PV</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </div>
     </section>
   </main>

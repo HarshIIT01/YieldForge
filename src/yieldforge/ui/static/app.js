@@ -66,9 +66,14 @@ function renderRows(tableId, rows) {
 
 async function apiPost(path, body) {
   clearError();
+  const headers = { "Content-Type": "application/json" };
+  const apiKey = $("api-key-input") ? $("api-key-input").value.trim() : "";
+  if (apiKey) {
+    headers["X-API-Key"] = apiKey;
+  }
   const res = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
   });
   const data = await res.json();
@@ -289,6 +294,64 @@ document.addEventListener("DOMContentLoaded", async () => {
         ["Oversubscription", data.cutoff.oversubscription],
       ]);
       renderDemandSvg(data.demand_curve, data.cutoff.price);
+    } catch (err) {
+      showError(err.message);
+    }
+  });
+
+  function getCurvePayload() {
+    const points = $("curve-points").value
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#"))
+      .map((l) => {
+        const [tenor_years, zero_rate] = l.split(",").map((x) => x.trim());
+        return { tenor_years, zero_rate };
+      });
+    return {
+      as_of: $("curve-as-of").value,
+      interpolation: $("curve-interp").value,
+      flat_extrapolation: $("curve-flat").value === "true",
+      points,
+    };
+  }
+
+  $("btn-price-curve").addEventListener("click", async () => {
+    try {
+      const data = await apiPost("/v1/price/curve", {
+        term_sheet: getTermSheet(),
+        settlement_date: $("ts-settle").value,
+        curve: getCurvePayload(),
+        z_spread: $("curve-z-spread").value.trim(),
+      });
+      renderMetrics("curve-metrics", [
+        ["Clean Price", data.clean_price],
+        ["Dirty Price", data.dirty_price],
+        ["Accrued Interest", data.accrued_interest],
+        ["Accrual Days", data.accrual_days],
+      ]);
+      renderRows(
+        "curve-pv-table",
+        data.pv_table.map((r) => [r.date, r.amount, r.t, r.df, r.pv])
+      );
+    } catch (err) {
+      showError(err.message);
+    }
+  });
+
+  $("btn-solve-spread").addEventListener("click", async () => {
+    try {
+      const data = await apiPost("/v1/spread", {
+        term_sheet: getTermSheet(),
+        settlement_date: $("ts-settle").value,
+        curve: getCurvePayload(),
+        clean_price: $("curve-clean-price").value.trim(),
+      });
+      $("curve-z-spread").value = data.z_spread;
+      renderMetrics("curve-metrics", [
+        ["Solved Z-Spread", data.z_spread],
+        ["Residual", data.residual],
+      ]);
     } catch (err) {
       showError(err.message);
     }

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import hmac
 import os
 from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -24,6 +27,7 @@ from yieldforge.api.schemas import (
 from yieldforge.config import load_config
 from yieldforge.curves.spread import price_from_curve, z_spread_from_price
 from yieldforge.curves.zero_curve import CurvePoint, ZeroCurve
+from yieldforge.dates.calendar import WEEKENDS_ONLY, Calendar, load_calendar_csv
 from yieldforge.dates.schedule import build_schedule
 from yieldforge.demand.bookbuild import Bid, build_demand_curve, price_bids
 from yieldforge.demand.bootstrap import bootstrap_elasticity_ci
@@ -56,6 +60,43 @@ _STATIC_DIR = Path(__file__).resolve().parents[1] / "ui" / "static"
 app = FastAPI(title="YieldForge API", version=get_version()["version"])
 if _STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def _body_size_middleware(request: Request, call_next: Any) -> Any:
+    """Enforce max JSON body size cap (API_SPECIFICATION.md / SECURITY.md)."""
+    if request.method in {"POST", "PUT", "PATCH"}:
+        cl_raw = request.headers.get("content-length")
+        if cl_raw is not None:
+            try:
+                if int(cl_raw) > _CFG.max_json_body_bytes:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "error": {
+                                "code": "PAYLOAD_TOO_LARGE",
+                                "message": (
+                                    f"Request body exceeds {_CFG.max_json_body_bytes} bytes."
+                                ),
+                                "details": {"max_bytes": _CFG.max_json_body_bytes},
+                            }
+                        },
+                    )
+            except ValueError:
+                pass
+        body = await request.body()
+        if len(body) > _CFG.max_json_body_bytes:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "error": {
+                        "code": "PAYLOAD_TOO_LARGE",
+                        "message": f"Request body exceeds {_CFG.max_json_body_bytes} bytes.",
+                        "details": {"max_bytes": _CFG.max_json_body_bytes},
+                    }
+                },
+            )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -95,6 +136,67 @@ def yieldforge_error_handler(_request: Request, exc: YieldForgeError) -> JSONRes
     return JSONResponse(
         status_code=status,
         content={"error": {"code": exc.code, "message": exc.message, "details": exc.details}},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+def request_validation_error_handler(
+    _request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Normalize FastAPI/Pydantic 422 errors into the standard API error envelope."""
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": {
+                "code": "INVALID_TERM_SHEET",
+                "message": "Request validation failed.",
+                "details": {"errors": jsonable_encoder(exc.errors())},
+            }
+        },
+    )
+
+
+@app.exception_handler(Exception)
+def unhandled_error_handler(_request: Request, _exc: Exception) -> JSONResponse:
+    """Ensure unhandled exceptions still return the standard API error envelope."""
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": {
+                "code": "INTERNAL_ERROR",
+                "message": "Internal server error.",
+                "details": {},
+            }
+        },
+    )
+
+
+@lru_cache(maxsize=4)
+def _load_us_federal_calendar() -> Calendar:
+    """Load the bundled US Federal holiday calendar."""
+    rel = Path("data/sample/holidays_sample.csv")
+    if rel.is_file():
+        return load_calendar_csv(rel, "US_FEDERAL")
+    repo_rel = Path(__file__).resolve().parents[3] / "data" / "sample" / "holidays_sample.csv"
+    if repo_rel.is_file():
+        return load_calendar_csv(repo_rel, "US_FEDERAL")
+    raise ValidationError(
+        code="UNSUPPORTED_CONVENTION",
+        message="US_FEDERAL holiday calendar data file not found.",
+    )
+
+
+def _resolve_calendar(name: str) -> Calendar:
+    """Resolve a TermSheet calendar name or fail closed with UNSUPPORTED_CONVENTION."""
+    norm = name.strip().upper()
+    if norm == "WEEKENDS":
+        return WEEKENDS_ONLY
+    if norm == "US_FEDERAL":
+        return _load_us_federal_calendar()
+    raise ValidationError(
+        code="UNSUPPORTED_CONVENTION",
+        message=f"Unsupported calendar {name!r}. Supported: WEEKENDS, US_FEDERAL.",
+        details={"calendar": name},
     )
 
 
@@ -139,7 +241,8 @@ def conventions() -> dict[str, Any]:
 def schedule_endpoint(req: ScheduleRequest) -> dict[str, Any]:
     """Generate deterministic cash-flow schedule from a TermSheet."""
     ts = req.term_sheet.to_domain()
-    periods = build_schedule(ts)
+    cal = _resolve_calendar(ts.calendar)
+    periods = build_schedule(ts, calendar=cal)
     cfs = build_cashflows(periods)
     return {
         "periods": [
@@ -172,8 +275,9 @@ def schedule_endpoint(req: ScheduleRequest) -> dict[str, Any]:
 def price_endpoint(req: PriceRequest) -> dict[str, Any]:
     """Price a bond from yield using the reference engine."""
     ts = req.term_sheet.to_domain()
+    cal = _resolve_calendar(ts.calendar)
     y = parse_decimal(req.yield_str, "yield")
-    res = price_bond(ts, req.settlement_date, y)
+    res = price_bond(ts, req.settlement_date, y, calendar=cal)
     out = {
         "clean_price": str(quantize_price(res.clean_price, _CFG.price_dp)),
         "dirty_price": str(quantize_price(res.dirty_price, _CFG.price_dp)),
@@ -215,8 +319,9 @@ def price_endpoint(req: PriceRequest) -> dict[str, Any]:
 def yield_endpoint(req: YieldRequest) -> dict[str, Any]:
     """Solve yield from clean price using bracketed Brent."""
     ts = req.term_sheet.to_domain()
+    cal = _resolve_calendar(ts.calendar)
     cp = parse_decimal(req.clean_price, "clean_price")
-    res = yield_from_price(ts, req.settlement_date, cp, config=_CFG)
+    res = yield_from_price(ts, req.settlement_date, cp, calendar=cal, config=_CFG)
     out = {
         "yield": str(quantize_rate(res.yield_decimal, _CFG.rate_dp)),
         "iterations": res.iterations,
@@ -242,9 +347,10 @@ def yield_endpoint(req: YieldRequest) -> dict[str, Any]:
 def price_curve_endpoint(req: CurvePriceRequest) -> dict[str, Any]:
     """Price a bond against a zero curve with optional z-spread."""
     ts = req.term_sheet.to_domain()
+    cal = _resolve_calendar(ts.calendar)
     curve = _curve_from_ref(req.curve)
     z = parse_decimal(req.z_spread, "z_spread")
-    res = price_from_curve(ts, req.settlement_date, curve, z_spread=z)
+    res = price_from_curve(ts, req.settlement_date, curve, z_spread=z, calendar=cal)
     return {
         "clean_price": str(quantize_price(res.clean_price, _CFG.price_dp)),
         "dirty_price": str(quantize_price(res.dirty_price, _CFG.price_dp)),
@@ -267,9 +373,10 @@ def price_curve_endpoint(req: CurvePriceRequest) -> dict[str, Any]:
 def spread_endpoint(req: SpreadRequest) -> dict[str, Any]:
     """Solve z-spread from clean price over a zero curve."""
     ts = req.term_sheet.to_domain()
+    cal = _resolve_calendar(ts.calendar)
     curve = _curve_from_ref(req.curve)
     cp = parse_decimal(req.clean_price, "clean_price")
-    res = z_spread_from_price(ts, req.settlement_date, curve, cp, config=_CFG)
+    res = z_spread_from_price(ts, req.settlement_date, curve, cp, calendar=cal, config=_CFG)
     return {
         "z_spread": str(quantize_rate(res.z_spread, _CFG.rate_dp)),
         "residual": str(res.residual),
@@ -285,21 +392,32 @@ def batch_endpoint(req: BatchRequest) -> dict[str, Any]:
             message=f"JSON batch exceeds max_json_batch_rows ({_CFG.max_json_batch_rows}).",
         )
     items: list[BatchItem | Exception] = []
+    cal_names: set[str] = set()
     for it in req.items:
         try:
             ts = it.term_sheet.to_domain()
+            _resolve_calendar(ts.calendar)
+            cal_names.add(ts.calendar.strip().upper())
             y_dec = parse_decimal(it.yield_str, "yield") if it.yield_str is not None else None
             p_dec = parse_decimal(it.clean_price, "clean_price") if it.clean_price else None
             items.append(BatchItem(ts, it.settlement_date, yield_decimal=y_dec, clean_price=p_dec))
         except YieldForgeError as exc:
             items.append(exc)
 
+    if len(cal_names) > 1:
+        raise ValidationError(
+            code="UNSUPPORTED_CONVENTION",
+            message="Batch items must share a single calendar convention.",
+            details={"calendars": sorted(cal_names)},
+        )
+    cal = _resolve_calendar(next(iter(cal_names))) if cal_names else WEEKENDS_ONLY
     curve = _curve_from_ref(req.curve) if req.curve is not None else None
     z_dec = parse_decimal(req.z_spread, "z_spread")
     res = run_batch(
         items,
         engine=req.engine,
         workers=req.workers,
+        calendar=cal,
         config=_CFG,
         curve=curve,
         z_spread=z_dec,
@@ -344,15 +462,26 @@ def batch_verify_endpoint(req: BatchRequest) -> dict[str, Any]:
             message=f"Verify batch exceeds max_json_batch_rows ({_CFG.max_json_batch_rows}).",
         )
     pairs = []
+    cal_names: set[str] = set()
     for it in req.items:
         ts = it.term_sheet.to_domain()
+        _resolve_calendar(ts.calendar)
+        cal_names.add(ts.calendar.strip().upper())
         if it.yield_str is None:
             raise ValidationError("INVALID_TERM_SHEET", "verify requires yield per item.")
         pairs.append((ts, it.settlement_date, parse_decimal(it.yield_str, "yield")))
+    if len(cal_names) > 1:
+        raise ValidationError(
+            code="UNSUPPORTED_CONVENTION",
+            message="Verify batch items must share a single calendar convention.",
+            details={"calendars": sorted(cal_names)},
+        )
+    cal = _resolve_calendar(next(iter(cal_names))) if cal_names else WEEKENDS_ONLY
     report = verify_parity_yield(
         pairs,
-        ref_clean_pricer=lambda ts, s, y: price_bond(ts, s, y).clean_price,
+        ref_clean_pricer=lambda ts, s, y: price_bond(ts, s, y, calendar=cal).clean_price,
         tolerance=_CFG.fast_parity_rel_tol,
+        calendar=cal,
     )
     return {
         "max_rel_error": str(report.max_rel_error),
@@ -367,6 +496,7 @@ def batch_verify_endpoint(req: BatchRequest) -> dict[str, Any]:
 def demand_endpoint(req: DemandRequest) -> dict[str, Any]:
     """Estimate demand curve, log-log elasticity with bootstrap CI, and cut-off allotment."""
     ts = req.term_sheet.to_domain()
+    cal = _resolve_calendar(ts.calendar)
     bids = [
         Bid(
             bid_yield=parse_decimal(b.bid_yield, "bid_yield"),
@@ -375,7 +505,7 @@ def demand_endpoint(req: DemandRequest) -> dict[str, Any]:
         for b in req.bids
     ]
     target = parse_decimal(req.target_size, "target_size")
-    priced = price_bids(ts, req.settlement_date, bids)
+    priced = price_bids(ts, req.settlement_date, bids, calendar=cal)
     d_curve = build_demand_curve(priced)
     fit = fit_elasticity(d_curve)
     ci = (
@@ -390,7 +520,7 @@ def demand_endpoint(req: DemandRequest) -> dict[str, Any]:
     )
     arc = compute_arc_elasticity(d_curve)
     cutoff = compute_cutoff(priced, target)
-    sens = compute_demand_sensitivity(ts, req.settlement_date, priced, cutoff, fit)
+    sens = compute_demand_sensitivity(ts, req.settlement_date, priced, cutoff, fit, calendar=cal)
 
     out = {
         "demand_curve": [
