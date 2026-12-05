@@ -32,6 +32,12 @@ class YieldForgeError(Exception):
         self.message = message
         self.details: dict[str, Any] = details if details is not None else {}
 
+    def __reduce__(
+        self,
+    ) -> tuple[type[YieldForgeError], tuple[str, str, dict[str, Any]]]:
+        """Support pickling across spawn ProcessPoolExecutor workers."""
+        return (self.__class__, (self.code, self.message, self.details))
+
 
 class ValidationError(YieldForgeError):
     """Raised when input term sheets, curves, or parameters fail validation."""

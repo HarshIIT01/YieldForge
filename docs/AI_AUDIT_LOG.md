@@ -42,3 +42,11 @@ Every real AI-generated error encountered during development (wrong formula, bad
 - **How it was detected:** `pytest` Phase 1 gate run failed 25 parameterized cases in `test_basic_daycount_golden`.
 - **The fix:** Stored exact rational `fractions.Fraction` values in `BASIC_GOLDEN_CASES` and converted `Decimal(num) / Decimal(den)` inside `decimal_context()`.
 - **Regression test:** All parameterized cases in `tests/golden/test_daycount_golden.py` pass within `1e-35`.
+
+### Incident 5 — `YieldForgeError` unpicklable across `spawn` `ProcessPoolExecutor`
+- **Date / Phase:** 2026-12-05 / Phase 4
+- **What was generated:** `YieldForgeError.__init__(self, code, message, details=None)` called `super().__init__(message)` without defining `__reduce__`.
+- **Why it was wrong:** Python's `BaseException.__reduce__` reconstructs exceptions using `self.args` (`(message,)`), which fails with `TypeError: missing 1 required positional argument: 'message'` when unpickled in a `spawn` worker process.
+- **How it was detected:** `tests/adversarial/test_batch_adversarial.py::test_batch_error_isolation` with `workers=2` crashed with `BrokenProcessPool` in the Phase 4 test run.
+- **The fix:** Added `YieldForgeError.__reduce__` returning `(self.__class__, (self.code, self.message, self.details))`.
+- **Regression test:** `tests/adversarial/test_batch_adversarial.py::test_batch_error_isolation` with `workers=2` passes.
