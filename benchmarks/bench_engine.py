@@ -138,7 +138,9 @@ def _bench_reference_e2e(items: list[BatchItem], reps: int) -> dict[str, Any]:
     }
 
 
-def run_benchmarks(out_path: Path = Path("benchmarks/results/bench_results.json")) -> dict[str, Any]:
+def run_benchmarks(
+    out_path: Path = Path("benchmarks/results/bench_results.json"),
+) -> dict[str, Any]:
     """Run warm-up + timed end-to-end benchmarks and cProfile bottleneck analysis."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
 

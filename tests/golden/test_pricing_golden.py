@@ -125,3 +125,20 @@ def test_golden_yield_solve_par_and_discount() -> None:
     )
     par_solve = yield_from_price(ts, date(2025, 6, 15), Decimal("100"))
     assert abs(par_solve.yield_decimal - Decimal("0.06")) <= Decimal("1e-12")
+
+
+def test_golden_mid_period_accrued_interest() -> None:
+    """Mid-period 30/360 Bond Basis accrued: 6% annual on 100 face, 90/360 = 1.50."""
+    ts = TermSheet(
+        face_value=Decimal("100"),
+        coupon_rate=Decimal("0.06"),
+        structure=BondStructure.FIXED,
+        frequency=Frequency.SEMI_ANNUAL,
+        day_count=DayCount.THIRTY_360_BOND,
+        business_day=BusinessDayConvention.UNADJUSTED,
+        issue_date=date(2025, 1, 15),
+        maturity_date=date(2026, 1, 15),
+    )
+    res = price_bond(ts, settlement_date=date(2025, 4, 15), yield_decimal=Decimal("0.06"))
+    assert res.accrual_days == 90
+    assert res.accrued_interest == Decimal("1.5")

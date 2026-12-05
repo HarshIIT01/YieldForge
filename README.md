@@ -32,6 +32,7 @@ docker run --rm yieldforge:local sh -c "ruff check src tests && ruff format --ch
 
 ## Limitations
 
+- **Interfaces:** Interface is **CLI + FastAPI REST/OpenAPI only** (static HTML UI, multipart CSV upload route, and SQLite persistence are not implemented).
 - **Elasticity model:** Constant-elasticity $\ln D(P) = a - \varepsilon \ln P$ is an approximation; finite bid-book staircases violate OLS independence, so bootstrap CIs are approximate.
 - **Calendars & conventions:** Bundled holidays are `SYNTHETIC` samples only; US-NASD 30/360 Feb EOM and ex-coupon periods are not implemented.
-- **API auth & persistence:** Single-tenant demo (`YF_API_KEY` optional, Uvicorn `--workers 1`); SQLite persistence and static UI are deferred.
+- **API auth:** Single-tenant demo (`YF_API_KEY` optional, Uvicorn `--workers 1`).
