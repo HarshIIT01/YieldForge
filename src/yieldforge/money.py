@@ -79,7 +79,9 @@ def parse_decimal(raw: str | int | Decimal, field_name: str = "value") -> Decima
     if isinstance(tup.exponent, int) and not (MIN_EXPONENT <= tup.exponent <= MAX_EXPONENT):
         raise ValidationError(
             code="INVALID_DECIMAL",
-            message=f"Decimal '{field_name}' exponent out of bounds [{MIN_EXPONENT}, {MAX_EXPONENT}].",
+            message=(
+                f"Decimal '{field_name}' exponent out of bounds [{MIN_EXPONENT}, {MAX_EXPONENT}]."
+            ),
         )
     return value
 

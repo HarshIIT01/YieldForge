@@ -49,5 +49,5 @@ class DemandError(YieldForgeError):
     """Raised on invalid bid-book inputs (e.g., EMPTY_BOOK)."""
 
 
-class TimeoutError(YieldForgeError):
+class BatchTimeoutError(YieldForgeError):
     """Raised when a batch chunk or operation exceeds its configured deadline."""
