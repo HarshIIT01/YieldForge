@@ -1,0 +1,75 @@
+[build-system]
+requires = ["setuptools==84.2.1", "wheel==0.48.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yieldforge"
+version = "0.1.0"
+description = "Deterministic, high-throughput, auditable bond pricing engine and demand-elasticity analyzer."
+readme = "README.md"
+requires-python = "==3.12.*"
+dependencies = [
+    "numpy==2.5.5",
+    "fastapi==0.165.1",
+    "uvicorn==0.55.0",
+    "pydantic==2.14.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "hypothesis==6.170.28",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+    "pip-audit==2.10.1",
+    "httpx==0.29.0",
+    "pip-tools==7.7.0",
+]
+
+[project.scripts]
+yieldforge = "yieldforge.cli.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "C90", "SIM", "RUF"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.isort]
+known-first-party = ["yieldforge"]
+force-sort-within-sections = true
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_any_generics = true
+no_implicit_reexport = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "oracle: external QuantLib oracle comparison tests (skip if QuantLib unavailable)",
+    "slow: long-running property or statistical tests",
+]
+
+[tool.coverage.run]
+source = ["src/yieldforge"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
