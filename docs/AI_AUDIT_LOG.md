@@ -11,4 +11,26 @@ Every real AI-generated error encountered during development (wrong formula, bad
 
 ---
 
-*No AI-error incidents logged yet (Phase 0 skeleton).*
+### Incident 1 — Non-root Docker container cache permission failure
+- **Date / Phase:** 2026-12-05 / Phase 0
+- **What was generated:** Initial `Dockerfile` switched to non-root user `yieldforge` (`uid=10001`) with `WORKDIR /app` owned by `root`, without configuring writable cache directories for `ruff`, `mypy`, or `coverage`.
+- **Why it was wrong:** Running `ruff check src tests` inside the container attempted to write `/app/.ruff_cache` and failed with `Permission denied (os error 13)`.
+- **How it was detected:** Executing the Phase 0 gate inside `yieldforge:phase0` failed immediately on `ruff check`.
+- **The fix:** Set `RUFF_CACHE_DIR=/tmp/.ruff_cache`, `MYPY_CACHE_DIR=/tmp/.mypy_cache`, and `COVERAGE_FILE=/tmp/.coverage` in `Dockerfile` (keeping `/app` read-only-friendly), and passed `-o cache_dir=/tmp/.pytest_cache` to `pytest`.
+- **Regression test:** Re-ran `docker build` and `docker run --rm yieldforge:phase0 sh -c "id && ruff check src tests && ruff format --check src tests && mypy --strict src tests && pytest -o cache_dir=/tmp/.pytest_cache --cov=yieldforge && python -m yieldforge.cli.main"` — exited 0 as `uid=10001(yieldforge)`.
+
+### Incident 2 — Exception class shadowing Python builtin `TimeoutError`
+- **Date / Phase:** 2026-12-05 / Phase 0
+- **What was generated:** `class TimeoutError(YieldForgeError)` in `src/yieldforge/errors.py`.
+- **Why it was wrong:** Shadowed the Python built-in `TimeoutError` (`ruff` rule `A001`), which risks catching or raising the wrong exception type in concurrent/batch timeout handling.
+- **How it was detected:** `ruff check src tests` in the Phase 0 gate flagged `A001 Variable TimeoutError is shadowing a Python builtin`.
+- **The fix:** Renamed the class to `BatchTimeoutError` in `src/yieldforge/errors.py`.
+- **Regression test:** `ruff check src tests` and `mypy --strict src tests` passed with 0 errors.
+
+### Incident 3 — Formatting and import-order violations in initial Phase 0 files
+- **Date / Phase:** 2026-12-05 / Phase 0
+- **What was generated:** A 103-character line in `src/yieldforge/money.py` (exceeding the 100-char limit) and unsorted stdlib imports in `tests/unit/test_phase0_smoke.py` (`from decimal import Decimal` before `import decimal`).
+- **Why it was wrong:** Violated `CODING_STANDARDS.md` line-length (100) and `ruff` `E501` / `I001` / `ruff format` rules.
+- **How it was detected:** `ruff check src tests` and `ruff format --check src tests` failed during Phase 0 gate runs.
+- **The fix:** Wrapped the long string in `src/yieldforge/money.py` and reordered imports in `tests/unit/test_phase0_smoke.py`.
+- **Regression test:** `ruff check src tests` and `ruff format --check src tests` both passed across all 21 files.

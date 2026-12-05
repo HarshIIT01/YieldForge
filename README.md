@@ -17,6 +17,19 @@ Interfaces (CLI / FastAPI REST / Static UI)
 make run
 ```
 
+### Docker (PowerShell / cross-platform)
+
+```powershell
+docker build -t yieldforge:local .
+docker run --rm yieldforge:local
+```
+
+To run the test, lint, and typecheck suite inside the container:
+
+```powershell
+docker run --rm yieldforge:local sh -c "ruff check src tests && ruff format --check src tests && mypy --strict src tests && pytest -o cache_dir=/tmp/.pytest_cache"
+```
+
 ## Development Commands
 
 - `make test` — run unit, golden, and invariant test suites
