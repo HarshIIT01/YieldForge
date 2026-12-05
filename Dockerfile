@@ -33,6 +33,8 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=yieldforge:yieldforge src ./src
 COPY --chown=yieldforge:yieldforge tests ./tests
+COPY --chown=yieldforge:yieldforge data ./data
+COPY --chown=yieldforge:yieldforge scripts ./scripts
 COPY --chown=yieldforge:yieldforge pyproject.toml Makefile README.md ./
 
 RUN mkdir -p /app/out && chown yieldforge:yieldforge /app/out

@@ -1,14 +1,14 @@
 # YieldForge
 
-Deterministic, high-throughput, auditable bond pricing engine and primary-issuance demand-elasticity analyzer for the Yubi Engineering Campus Challenge (Problem 1).
+Deterministic, high-throughput, auditable bond pricing engine and primary-issuance demand-elasticity analyzer for the Yubi Engineering Campus Challenge (**Problem 1 – High-Precision Bond Pricing Engine**).
 
 ## Architecture Flow
 
 ```
-Interfaces (CLI / FastAPI REST / Static UI)
-  └─▶ Application Services (manifest, batching, SQLite WAL persistence)
-        ├─▶ Pure Domain & Engines (dates/, curves/, demand/, pricing/ [Decimal])
-        └─▶ Vectorized Fast Path (fast/ [NumPy float64], parity-tested)
+Interfaces (CLI demo / FastAPI REST /v1/*)
+  └─▶ Application Services (run manifest, spawn ProcessPoolExecutor, incremental SHA-256)
+        ├─▶ Pure Domain & Reference Engine (dates/, curves/, demand/, pricing/ [Decimal prec=40])
+        └─▶ Vectorized Fast Path (fast/ [NumPy float64 + np.add.reduceat], parity-tested)
 ```
 
 ## Quick Start
@@ -24,21 +24,14 @@ docker build -t yieldforge:local .
 docker run --rm yieldforge:local
 ```
 
-To run the test, lint, and typecheck suite inside the container:
+To run lint, typecheck, tests, and benchmarks inside the container:
 
 ```powershell
 docker run --rm yieldforge:local sh -c "ruff check src tests && ruff format --check src tests && mypy --strict src tests && pytest -o cache_dir=/tmp/.pytest_cache"
 ```
 
-## Development Commands
+## Limitations
 
-- `make test` — run unit, golden, and invariant test suites
-- `make test-full` — run full suite including property-based and statistical tests
-- `make lint` — run `ruff check` and `ruff format --check`
-- `make typecheck` — run `mypy --strict`
-- `make bench` — run performance benchmark suite
-- `make serve` — start FastAPI server (`--workers 1`)
-
-## Status
-
-Phase 0 foundation skeleton.
+- **Elasticity model:** Constant-elasticity $\ln D(P) = a - \varepsilon \ln P$ is an approximation; finite bid-book staircases violate OLS independence, so bootstrap CIs are approximate.
+- **Calendars & conventions:** Bundled holidays are `SYNTHETIC` samples only; US-NASD 30/360 Feb EOM and ex-coupon periods are not implemented.
+- **API auth & persistence:** Single-tenant demo (`YF_API_KEY` optional, Uvicorn `--workers 1`); SQLite persistence and static UI are deferred.

@@ -1,0 +1,93 @@
+{
+  "environment": {
+    "os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "python": "3.12.16",
+    "numpy": "2.5.5",
+    "logical_cores": 16,
+    "in_docker": true
+  },
+  "reference_1k": {
+    "p50_ms": 604.54,
+    "bonds_per_sec": 1654.2
+  },
+  "fast_scaling": [
+    {
+      "n_bonds": 1000,
+      "reps": 30,
+      "pack_ms": 249.007,
+      "discount_latency": {
+        "p50_ms": 0.174,
+        "p95_ms": 0.265,
+        "p99_ms": 0.291
+      },
+      "discount_bonds_per_sec": 5763007.8,
+      "end_to_end_bonds_per_sec": 4013.2
+    },
+    {
+      "n_bonds": 10000,
+      "reps": 30,
+      "pack_ms": 2533.216,
+      "discount_latency": {
+        "p50_ms": 3.885,
+        "p95_ms": 4.01,
+        "p99_ms": 4.029
+      },
+      "discount_bonds_per_sec": 2574259.0,
+      "end_to_end_bonds_per_sec": 3941.5
+    },
+    {
+      "n_bonds": 100000,
+      "reps": 5,
+      "pack_ms": 25683.085,
+      "discount_latency": {
+        "p50_ms": 36.832,
+        "p95_ms": 37.797,
+        "p99_ms": 37.894
+      },
+      "discount_bonds_per_sec": 2714997.1,
+      "end_to_end_bonds_per_sec": 3888.0
+    }
+  ],
+  "profile_5k_top": [
+    {
+      "func": "enum.py:1128:__new__",
+      "ncalls": 73056,
+      "cumtime_s": 0.016
+    },
+    {
+      "func": "contextlib.py:141:__exit__",
+      "ncalls": 120818,
+      "cumtime_s": 0.15
+    },
+    {
+      "func": "<string>:2:__init__",
+      "ncalls": 73056,
+      "cumtime_s": 0.0803
+    },
+    {
+      "func": "daycount.py:63:_act_act_isda",
+      "ncalls": 19477,
+      "cumtime_s": 0.0811
+    },
+    {
+      "func": "batch_engine.py:49:price_batch_yield",
+      "ncalls": 1,
+      "cumtime_s": 0.0017
+    },
+    {
+      "func": "daycount.py:75:_act_act_icma",
+      "ncalls": 18884,
+      "cumtime_s": 0.1827
+    },
+    {
+      "func": "schedule.py:186:_principal_for_period",
+      "ncalls": 73056,
+      "cumtime_s": 0.028
+    },
+    {
+      "func": "packing.py:74:pack_bonds",
+      "ncalls": 1,
+      "cumtime_s": 2.3495
+    }
+  ]
+}
