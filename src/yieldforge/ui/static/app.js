@@ -30,6 +30,7 @@ function getTermSheet() {
     maturity_date: $("ts-maturity").value,
     stub: $("ts-stub").value,
     redemption_pct: $("ts-redemption").value.trim(),
+    ex_coupon_days: Number($("ts-ex-coupon") ? $("ts-ex-coupon").value : 0),
   };
 }
 
@@ -232,6 +233,45 @@ document.addEventListener("DOMContentLoaded", async () => {
       yield: (0.012 + i * 0.005).toFixed(4),
     }));
   }
+
+  $("btn-batch-csv").addEventListener("click", async () => {
+    try {
+      clearError();
+      const fileInput = $("batch-csv-file");
+      if (!fileInput || !fileInput.files || !fileInput.files.length) {
+        showError("Select a .csv batch file first.");
+        return;
+      }
+      const csvText = await fileInput.files[0].text();
+      const headers = { "Content-Type": "text/csv" };
+      const apiKey = $("api-key-input") ? $("api-key-input").value.trim() : "";
+      if (apiKey) headers["X-API-Key"] = apiKey;
+      const res = await fetch("/v1/batch/csv?engine=fast&workers=1", {
+        method: "POST",
+        headers,
+        body: csvText,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error ? `${data.error.code}: ${data.error.message}` : JSON.stringify(data));
+      }
+      renderMetrics("batch-metrics", [
+        ["Status", data.status],
+        ["Items", data.n_items],
+        ["Errors", data.n_errors],
+        ["Output Hash", data.manifest.output_hash.slice(0, 19) + "..."],
+      ]);
+      renderRows(
+        "batch-table",
+        data.results.map((r) => [
+          r.index, r.clean_price, r.dirty_price, r.accrued_interest,
+          r.yield, r.modified_duration, r.dv01,
+        ])
+      );
+    } catch (err) {
+      showError(err.message);
+    }
+  });
 
   $("btn-batch").addEventListener("click", async () => {
     try {

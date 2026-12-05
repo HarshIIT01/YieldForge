@@ -78,6 +78,13 @@ def discount_from_yield(
         for cf in cashflows:
             if cf.accrual_end <= settlement_date:
                 continue
+            is_ex_coupon = (
+                term_sheet.ex_coupon_days > 0
+                and (cf.payment_date - settlement_date).days <= term_sheet.ex_coupon_days
+            )
+            amount = cf.principal if is_ex_coupon else cf.total
+            if amount == Decimal("0"):
+                continue
             tau = year_fraction(
                 settlement_date,
                 cf.accrual_end,
@@ -86,7 +93,6 @@ def discount_from_yield(
                 periods=periods,
             )
             df = base ** (-(freq_dec * tau))
-            amount = cf.total
             pv = amount * df
             dirty += pv
             pv_rows.append(

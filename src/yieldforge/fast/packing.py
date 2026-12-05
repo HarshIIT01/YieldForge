@@ -14,7 +14,7 @@ from yieldforge.dates.calendar import WEEKENDS_ONLY, Calendar
 from yieldforge.dates.daycount import year_fraction
 from yieldforge.dates.schedule import build_schedule
 from yieldforge.domain.enums import BondStructure
-from yieldforge.domain.models import Period, TermSheet
+from yieldforge.domain.models import CashFlow, Period, TermSheet
 from yieldforge.errors import ValidationError
 from yieldforge.pricing.cashflows import build_cashflows
 
@@ -60,6 +60,18 @@ def _accrued_decimal(
         if settlement_date == p.accrual_start or settlement_date == p.accrual_end:
             return Decimal("0")
         if p.accrual_start < settlement_date < p.accrual_end:
+            if (
+                term_sheet.ex_coupon_days > 0
+                and (p.payment_date - settlement_date).days <= term_sheet.ex_coupon_days
+            ):
+                dcf = year_fraction(
+                    settlement_date,
+                    p.accrual_end,
+                    term_sheet.day_count,
+                    frequency=term_sheet.frequency,
+                    periods=periods,
+                )
+                return -(p.outstanding_before * p.coupon_rate * dcf)
             dcf = year_fraction(
                 p.accrual_start,
                 settlement_date,
@@ -92,15 +104,27 @@ def pack_bonds(
     nonempty_idx: list[int] = []
     reduceat_starts: list[int] = []
 
+    sched_cache: dict[TermSheet, tuple[tuple[Period, ...], tuple[CashFlow, ...]]] = {}
     offset = 0
     for idx, (ts, settle) in enumerate(items):
-        periods = build_schedule(ts, calendar)
-        cashflows = build_cashflows(periods)
+        cached = sched_cache.get(ts)
+        if cached is None:
+            periods = build_schedule(ts, calendar)
+            cashflows = build_cashflows(periods)
+            sched_cache[ts] = (periods, cashflows)
+        else:
+            periods, cashflows = cached
         acc = _accrued_decimal(ts, periods, settle)
 
         count = 0
         for cf in cashflows:
             if cf.accrual_end <= settle:
+                continue
+            is_ex_coupon = (
+                ts.ex_coupon_days > 0 and (cf.payment_date - settle).days <= ts.ex_coupon_days
+            )
+            amount = cf.principal if is_ex_coupon else cf.total
+            if amount == Decimal("0"):
                 continue
             tau = year_fraction(
                 settle,
@@ -109,7 +133,7 @@ def pack_bonds(
                 frequency=ts.frequency,
                 periods=periods,
             )
-            amounts_list.append(float(cf.total))
+            amounts_list.append(float(amount))
             taus_list.append(float(tau))
             count += 1
 

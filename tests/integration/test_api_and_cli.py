@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi.testclient import TestClient
+from pytest import MonkeyPatch
 
 from yieldforge.api.app import app
 
@@ -194,3 +197,43 @@ def test_json_body_size_cap() -> None:
     )
     assert r.status_code == 413
     assert r.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_csv_upload_and_sqlite_runs(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """CSV batch endpoint (text/csv and multipart) and SQLite /v1/runs endpoints work."""
+    monkeypatch.setenv("YF_DB_PATH", str(tmp_path / "api_runs.sqlite3"))
+
+    csv_body = (
+        "id,face_value,coupon_rate,structure,frequency,day_count,business_day,"
+        "issue_date,maturity_date,settlement_date,yield\n"
+        "B1,100,0.05,FIXED,2,ACT_ACT_ICMA,FOLLOWING,2025-01-15,2027-01-15,2025-05-10,0.048\n"
+    )
+    r_csv = client.post(
+        "/v1/batch/csv?engine=fast&workers=1",
+        content=csv_body.encode("utf-8"),
+        headers={"Content-Type": "text/csv"},
+    )
+    assert r_csv.status_code == 200
+    assert r_csv.json()["n_items"] == 1
+    assert r_csv.json()["n_errors"] == 0
+
+    r_mp = client.post(
+        "/v1/batch/csv?engine=reference&workers=1",
+        files={"file": ("bonds.csv", csv_body.encode("utf-8"), "text/csv")},
+    )
+    assert r_mp.status_code == 200
+    assert r_mp.json()["n_items"] == 1
+
+    r_runs = client.get("/v1/runs?limit=5")
+    assert r_runs.status_code == 200
+    runs = r_runs.json()["runs"]
+    assert len(runs) >= 2
+
+    run_id = runs[0]["run_id"]
+    r_one = client.get(f"/v1/runs/{run_id}")
+    assert r_one.status_code == 200
+    assert r_one.json()["run_id"] == run_id
+
+    r_missing = client.get("/v1/runs/does_not_exist")
+    assert r_missing.status_code == 404
+    assert r_missing.json()["error"]["code"] == "NOT_FOUND"

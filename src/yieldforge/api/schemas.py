@@ -57,6 +57,7 @@ class TermSheetIn(StrictModel):
     maturity_date: date
     stub: StubRule = StubRule.SHORT_FIRST
     redemption_pct: str = "100"
+    ex_coupon_days: int = 0
     step_schedule: list[StepScheduleItemIn] = Field(default_factory=list)
     amortization: list[AmortizationItemIn] = Field(default_factory=list)
 
@@ -88,6 +89,7 @@ class TermSheetIn(StrictModel):
             maturity_date=self.maturity_date,
             stub=self.stub,
             redemption_pct=parse_decimal(self.redemption_pct, "redemption_pct"),
+            ex_coupon_days=self.ex_coupon_days,
             step_schedule=steps,
             amortization=amorts,
         )

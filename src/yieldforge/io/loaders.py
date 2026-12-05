@@ -33,17 +33,33 @@ def sanitize_csv_cell(value: str) -> str:
 
 def load_bonds_csv(path: Path, max_rows: int = 1_000_000) -> list[BatchItem | Exception]:
     """Load batch bond rows from CSV with per-row error capture."""
-    items: list[BatchItem | Exception] = []
     with path.open("r", encoding="utf-8", newline="") as fh:
-        lines = (line for line in fh if not line.lstrip().startswith("#"))
-        reader = csv.DictReader(lines)
-        for idx, row in enumerate(reader):
-            if idx >= max_rows:
-                raise ValidationError(
-                    code="PAYLOAD_TOO_LARGE",
-                    message=f"CSV exceeds max_rows ({max_rows}).",
-                )
-            items.append(_parse_bond_row(row))
+        return load_bonds_csv_lines(fh, max_rows=max_rows)
+
+
+def load_bonds_csv_text(text: str, max_rows: int = 1_000_000) -> list[BatchItem | Exception]:
+    """Load batch bond rows from CSV text payload with per-row error capture."""
+    return load_bonds_csv_lines(text.splitlines(), max_rows=max_rows)
+
+
+def load_bonds_csv_lines(
+    raw_lines: object,
+    max_rows: int = 1_000_000,
+) -> list[BatchItem | Exception]:
+    """Parse batch bond CSV lines (skipping `#` comments) with per-row error capture."""
+    from collections.abc import Iterable
+
+    assert isinstance(raw_lines, Iterable)
+    items: list[BatchItem | Exception] = []
+    lines = (line for line in raw_lines if not str(line).lstrip().startswith("#"))
+    reader = csv.DictReader(lines)
+    for idx, row in enumerate(reader):
+        if idx >= max_rows:
+            raise ValidationError(
+                code="PAYLOAD_TOO_LARGE",
+                message=f"CSV exceeds max_rows ({max_rows}).",
+            )
+        items.append(_parse_bond_row(row))
     return items
 
 

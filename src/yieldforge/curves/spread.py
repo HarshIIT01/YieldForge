@@ -101,11 +101,17 @@ def price_from_curve(
         for cf in cashflows:
             if cf.accrual_end <= settlement_date:
                 continue
+            is_ex_coupon = (
+                term_sheet.ex_coupon_days > 0
+                and (cf.payment_date - settlement_date).days <= term_sheet.ex_coupon_days
+            )
+            amount = cf.principal if is_ex_coupon else cf.total
+            if amount == Decimal("0"):
+                continue
             t_k = year_fraction(curve.as_of, cf.accrual_end, DayCount.ACT_365F)
             dt = t_k - t_settle
             df_curve = discount_factor_at(curve, t_k) / df_settle
             df_total = df_curve * ((-z_spread * dt).exp())
-            amount = cf.total
             pv = amount * df_total
             dirty += pv
             pv_rows.append(

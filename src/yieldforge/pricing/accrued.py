@@ -71,6 +71,23 @@ def compute_accrued_interest(
             return Decimal("0"), 0
         if period.accrual_start < settlement_date < period.accrual_end:
             with decimal_context():
+                is_ex_coupon = (
+                    term_sheet.ex_coupon_days > 0
+                    and (period.payment_date - settlement_date).days <= term_sheet.ex_coupon_days
+                )
+                if is_ex_coupon:
+                    dcf = year_fraction(
+                        settlement_date,
+                        period.accrual_end,
+                        term_sheet.day_count,
+                        frequency=term_sheet.frequency,
+                        periods=periods,
+                    )
+                    accrued = -(period.outstanding_before * period.coupon_rate * dcf)
+                    acc_days = -days_between(
+                        settlement_date, period.accrual_end, term_sheet.day_count
+                    )
+                    return accrued, acc_days
                 dcf = year_fraction(
                     period.accrual_start,
                     settlement_date,

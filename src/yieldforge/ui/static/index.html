@@ -58,6 +58,7 @@
             <option value="ACT_365F">ACT_365F</option>
             <option value="ACT_360">ACT_360</option>
             <option value="THIRTY_360_BOND">THIRTY_360_BOND</option>
+            <option value="THIRTY_360_US">THIRTY_360_US</option>
             <option value="THIRTY_E_30">THIRTY_E_30</option>
           </select>
         </label>
@@ -87,6 +88,7 @@
             <option value="true">true</option>
           </select>
         </label>
+        <label>Ex-Coupon Days <input id="ts-ex-coupon" type="number" value="0" min="0"></label>
       </div>
     </section>
 
@@ -137,6 +139,8 @@
         <div class="card-header">
           <h2>Batch Pricing &amp; Reference-vs-Fast Parity</h2>
           <div class="row-actions">
+            <input id="batch-csv-file" type="file" accept=".csv" aria-label="Batch CSV file">
+            <button type="button" class="btn-secondary" id="btn-batch-csv">Upload &amp; Price CSV</button>
             <button type="button" class="btn-primary" id="btn-batch">Run Fast Batch (5x)</button>
             <button type="button" class="btn-secondary" id="btn-verify">Verify Parity</button>
           </div>

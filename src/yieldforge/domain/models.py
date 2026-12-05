@@ -101,12 +101,18 @@ class TermSheet:
     first_coupon_date: date | None = None
     stub: StubRule = StubRule.SHORT_FIRST
     redemption_pct: Decimal = Decimal("100")
+    ex_coupon_days: int = 0
     external_ref: str | None = None
     step_schedule: tuple[StepCoupon, ...] = ()
     amortization: tuple[AmortizationItem, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate term-sheet invariants upon construction."""
+        if self.ex_coupon_days < 0:
+            raise ValidationError(
+                code="INVALID_TERM_SHEET",
+                message="ex_coupon_days must be >= 0.",
+            )
         if self.face_value <= Decimal("0"):
             raise ValidationError(
                 code="NEGATIVE_OR_ZERO_FACE",

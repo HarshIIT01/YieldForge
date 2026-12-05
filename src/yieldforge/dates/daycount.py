@@ -27,6 +27,26 @@ def is_leap_year(year: int) -> bool:
     return (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
 
 
+def _is_last_day_of_feb(d: date) -> bool:
+    """Return True if d is Feb 28 (non-leap) or Feb 29 (leap)."""
+    return d.month == 2 and (d.day == 29 or (d.day == 28 and not is_leap_year(d.year)))
+
+
+def _thirty_360_us_days(start: date, end: date) -> int:
+    """Compute 30/360 US-NASD numerator day count including February EOM rules."""
+    d1 = start.day
+    d2 = end.day
+    start_feb_eom = _is_last_day_of_feb(start)
+    end_feb_eom = _is_last_day_of_feb(end)
+    if start_feb_eom and end_feb_eom:
+        d2 = 30
+    if start_feb_eom or d1 == 31:
+        d1 = 30
+    if d2 == 31 and d1 == 30:
+        d2 = 30
+    return 360 * (end.year - start.year) + 30 * (end.month - start.month) + (d2 - d1)
+
+
 def _thirty_360_days(start: date, end: date, *, eurobond: bool) -> int:
     """Compute the 30/360 numerator day count for Bond Basis or 30E/360."""
     d1 = min(start.day, 30)
@@ -55,6 +75,8 @@ def days_between(start: date, end: date, convention: DayCount) -> int:
         )
     if convention == DayCount.THIRTY_360_BOND:
         return _thirty_360_days(start, end, eurobond=False)
+    if convention == DayCount.THIRTY_360_US:
+        return _thirty_360_us_days(start, end)
     if convention == DayCount.THIRTY_E_30:
         return _thirty_360_days(start, end, eurobond=True)
     return (end - start).days
@@ -149,7 +171,12 @@ def year_fraction(
     with decimal_context():
         if convention == DayCount.ACT_365F:
             return Decimal((end - start).days) / Decimal("365")
-        if convention in (DayCount.ACT_360, DayCount.THIRTY_360_BOND, DayCount.THIRTY_E_30):
+        if convention in (
+            DayCount.ACT_360,
+            DayCount.THIRTY_360_BOND,
+            DayCount.THIRTY_360_US,
+            DayCount.THIRTY_E_30,
+        ):
             return Decimal(days_between(start, end, convention)) / Decimal("360")
         if convention == DayCount.ACT_ACT_ISDA:
             return _act_act_isda(start, end)

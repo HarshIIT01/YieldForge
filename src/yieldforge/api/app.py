@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from email.parser import BytesParser
+from email.policy import default as email_default
 from functools import lru_cache
 import hmac
 import os
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -36,6 +38,7 @@ from yieldforge.demand.elasticity import compute_arc_elasticity, fit_elasticity
 from yieldforge.domain.enums import (
     BusinessDayConvention,
     DayCount,
+    EngineType,
     Frequency,
     Interpolation,
     StubRule,
@@ -48,11 +51,13 @@ from yieldforge.errors import (
 )
 from yieldforge.fast.parity import verify_parity_yield
 from yieldforge.io.canonical import sha256_canonical
+from yieldforge.io.loaders import load_bonds_csv_text
 from yieldforge.money import parse_decimal, quantize_price, quantize_rate
 from yieldforge.pricing.cashflows import build_cashflows
 from yieldforge.pricing.reference import price_bond, yield_from_price
-from yieldforge.services.batch_service import BatchItem, run_batch
+from yieldforge.services.batch_service import BatchItem, BatchResult, run_batch
 from yieldforge.services.manifest import RunManifest
+from yieldforge.storage.sqlite_store import get_run, list_runs, record_run
 from yieldforge.version import get_version
 
 _CFG = load_config()
@@ -127,6 +132,8 @@ def yieldforge_error_handler(_request: Request, exc: YieldForgeError) -> JSONRes
     status = 400
     if exc.code == "UNAUTHORIZED":
         status = 401
+    elif exc.code == "NOT_FOUND":
+        status = 404
     elif exc.code == "PAYLOAD_TOO_LARGE":
         status = 413
     elif isinstance(exc, BatchTimeoutError):
@@ -305,6 +312,15 @@ def price_endpoint(req: PriceRequest) -> dict[str, Any]:
         output_hash=sha256_canonical(out),
         engine="reference",
     )
+    record_run(
+        endpoint="/v1/price",
+        engine="reference",
+        n_items=1,
+        n_errors=0,
+        input_hash=manifest.input_hash,
+        output_hash=manifest.output_hash,
+        code_version=manifest.code_version,
+    )
     return {
         **out,
         "manifest": {
@@ -332,6 +348,15 @@ def yield_endpoint(req: YieldRequest) -> dict[str, Any]:
         input_hash=sha256_canonical(req.model_dump(mode="json")),
         output_hash=sha256_canonical(out),
         engine="reference",
+    )
+    record_run(
+        endpoint="/v1/yield",
+        engine="reference",
+        n_items=1,
+        n_errors=0,
+        input_hash=manifest.input_hash,
+        output_hash=manifest.output_hash,
+        code_version=manifest.code_version,
     )
     return {
         **out,
@@ -383,6 +408,71 @@ def spread_endpoint(req: SpreadRequest) -> dict[str, Any]:
     }
 
 
+def _serialize_batch_response(endpoint: str, res: BatchResult) -> dict[str, Any]:
+    """Record batch manifest to SQLite and format REST batch response."""
+    record_run(
+        endpoint=endpoint,
+        engine=res.manifest.engine,
+        n_items=res.n_items,
+        n_errors=res.n_errors,
+        input_hash=res.manifest.input_hash,
+        output_hash=res.manifest.output_hash,
+        code_version=res.manifest.code_version,
+    )
+    return {
+        "status": res.status,
+        "n_items": res.n_items,
+        "n_errors": res.n_errors,
+        "results": [
+            {
+                "index": r.index,
+                "clean_price": str(r.clean_price),
+                "dirty_price": str(r.dirty_price),
+                "accrued_interest": str(r.accrued_interest),
+                "yield": str(r.yield_decimal) if r.yield_decimal is not None else None,
+                "z_spread": str(r.z_spread) if r.z_spread is not None else None,
+                "macaulay_duration": str(r.macaulay_duration),
+                "modified_duration": str(r.modified_duration),
+                "convexity": str(r.convexity),
+                "dv01": str(r.dv01),
+            }
+            for r in res.results
+        ],
+        "errors": [{"index": e.index, "code": e.code, "message": e.message} for e in res.errors],
+        "manifest": {
+            "input_hash": res.manifest.input_hash,
+            "output_hash": res.manifest.output_hash,
+            "engine": res.manifest.engine,
+            "workers": res.manifest.workers,
+            "fallback_count": res.manifest.fallback_count,
+            "code_version": res.manifest.code_version,
+        },
+    }
+
+
+def _extract_csv_payload(content_type: str, body: bytes) -> str:
+    """Extract UTF-8 CSV text from text/csv or multipart/form-data request bodies."""
+    ct_lower = content_type.lower()
+    if "multipart/form-data" in ct_lower:
+        raw_msg = (
+            f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1") + body
+        )
+        msg = BytesParser(policy=email_default).parsebytes(raw_msg)
+        if not msg.is_multipart():
+            raise ValidationError("INVALID_TERM_SHEET", "Malformed multipart/form-data payload.")
+        for part in msg.iter_parts():
+            disp = part.get_content_disposition()
+            if disp == "form-data":
+                payload = part.get_payload(decode=True)
+                if isinstance(payload, bytes):
+                    return payload.decode("utf-8")
+        raise ValidationError("INVALID_TERM_SHEET", "No CSV file part found in multipart upload.")
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValidationError("INVALID_TERM_SHEET", "CSV body must be valid UTF-8.") from exc
+
+
 @app.post("/v1/batch", dependencies=[Depends(_verify_api_key)])
 def batch_endpoint(req: BatchRequest) -> dict[str, Any]:
     """Run deterministic JSON batch pricing (capped at max_json_batch_rows)."""
@@ -422,35 +512,33 @@ def batch_endpoint(req: BatchRequest) -> dict[str, Any]:
         curve=curve,
         z_spread=z_dec,
     )
-    return {
-        "status": res.status,
-        "n_items": res.n_items,
-        "n_errors": res.n_errors,
-        "results": [
-            {
-                "index": r.index,
-                "clean_price": str(r.clean_price),
-                "dirty_price": str(r.dirty_price),
-                "accrued_interest": str(r.accrued_interest),
-                "yield": str(r.yield_decimal) if r.yield_decimal is not None else None,
-                "z_spread": str(r.z_spread) if r.z_spread is not None else None,
-                "macaulay_duration": str(r.macaulay_duration),
-                "modified_duration": str(r.modified_duration),
-                "convexity": str(r.convexity),
-                "dv01": str(r.dv01),
-            }
-            for r in res.results
-        ],
-        "errors": [{"index": e.index, "code": e.code, "message": e.message} for e in res.errors],
-        "manifest": {
-            "input_hash": res.manifest.input_hash,
-            "output_hash": res.manifest.output_hash,
-            "engine": res.manifest.engine,
-            "workers": res.manifest.workers,
-            "fallback_count": res.manifest.fallback_count,
-            "code_version": res.manifest.code_version,
-        },
+    return _serialize_batch_response("/v1/batch", res)
+
+
+@app.post("/v1/batch/csv", dependencies=[Depends(_verify_api_key)])
+async def batch_csv_endpoint(
+    request: Request,
+    engine: Annotated[EngineType, Query()] = EngineType.FAST,
+    workers: Annotated[int, Query(ge=1, le=32)] = 1,
+) -> dict[str, Any]:
+    """Run deterministic batch pricing from text/csv or multipart/form-data CSV upload."""
+    body = await request.body()
+    csv_text = _extract_csv_payload(request.headers.get("content-type", "text/csv"), body)
+    items = load_bonds_csv_text(csv_text, max_rows=_CFG.max_json_batch_rows)
+    cal_names = {
+        it.term_sheet.calendar.strip().upper() for it in items if isinstance(it, BatchItem)
     }
+    for name in cal_names:
+        _resolve_calendar(name)
+    if len(cal_names) > 1:
+        raise ValidationError(
+            code="UNSUPPORTED_CONVENTION",
+            message="Batch items must share a single calendar convention.",
+            details={"calendars": sorted(cal_names)},
+        )
+    cal = _resolve_calendar(next(iter(cal_names))) if cal_names else WEEKENDS_ONLY
+    res = run_batch(items, engine=engine, workers=workers, calendar=cal, config=_CFG)
+    return _serialize_batch_response("/v1/batch/csv", res)
 
 
 @app.post("/v1/batch/verify", dependencies=[Depends(_verify_api_key)])
@@ -571,6 +659,15 @@ def demand_endpoint(req: DemandRequest) -> dict[str, Any]:
         output_hash=sha256_canonical(out),
         engine="reference",
     )
+    record_run(
+        endpoint="/v1/demand/elasticity",
+        engine="reference",
+        n_items=len(bids),
+        n_errors=0,
+        input_hash=manifest.input_hash,
+        output_hash=manifest.output_hash,
+        code_version=manifest.code_version,
+    )
     return {
         **out,
         "manifest": {
@@ -578,4 +675,49 @@ def demand_endpoint(req: DemandRequest) -> dict[str, Any]:
             "output_hash": manifest.output_hash,
             "code_version": manifest.code_version,
         },
+    }
+
+
+@app.get("/v1/runs", dependencies=[Depends(_verify_api_key)])
+def list_runs_endpoint(limit: Annotated[int, Query(ge=1, le=200)] = 20) -> dict[str, Any]:
+    """List recent SQLite-persisted run manifests."""
+    rows = list_runs(limit=limit)
+    return {
+        "runs": [
+            {
+                "run_id": r.run_id,
+                "created_at": r.created_at,
+                "endpoint": r.endpoint,
+                "engine": r.engine,
+                "n_items": r.n_items,
+                "n_errors": r.n_errors,
+                "input_hash": r.input_hash,
+                "output_hash": r.output_hash,
+                "code_version": r.code_version,
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.get("/v1/runs/{run_id}", dependencies=[Depends(_verify_api_key)])
+def get_run_endpoint(run_id: str) -> dict[str, Any]:
+    """Fetch a single SQLite-persisted run manifest by run_id."""
+    row = get_run(run_id)
+    if row is None:
+        raise ValidationError(
+            code="NOT_FOUND",
+            message=f"Run manifest {run_id!r} not found.",
+            details={"run_id": run_id},
+        )
+    return {
+        "run_id": row.run_id,
+        "created_at": row.created_at,
+        "endpoint": row.endpoint,
+        "engine": row.engine,
+        "n_items": row.n_items,
+        "n_errors": row.n_errors,
+        "input_hash": row.input_hash,
+        "output_hash": row.output_hash,
+        "code_version": row.code_version,
     }
